@@ -1,4 +1,5 @@
 import 'package:immich_mobile/domain/models/timeline.model.dart';
+import 'package:immich_mobile/fork/timeline_view/hooks/header_hooks.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/presentation/widgets/timeline/fixed/segment.model.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/segment.model.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/segment_builder.dart';
@@ -20,7 +21,6 @@ class FixedSegmentBuilder extends SegmentBuilder {
     int firstIndex = 0;
     double startOffset = 0;
     int assetIndex = 0;
-    DateTime? previousDate;
 
     for (int i = 0; i < buckets.length; i++) {
       final bucket = buckets[i];
@@ -33,12 +33,14 @@ class FixedSegmentBuilder extends SegmentBuilder {
       firstIndex += segmentCount;
       final segmentLastIndex = firstIndex - 1;
 
-      final timelineHeader = switch (groupBy) {
-        GroupAssetsBy.month => HeaderType.month,
-        GroupAssetsBy.day || GroupAssetsBy.auto =>
-          bucket is TimeBucket && bucket.date.month != previousDate?.month ? HeaderType.monthAndDay : HeaderType.day,
-        GroupAssetsBy.none => HeaderType.none,
-      };
+      // FORK(timeline-view): regrouped sections choose their own header; the month separator (monthAndDay) is gone.
+      final timelineHeader =
+          timelineViewHeaderType(bucket) ??
+          switch (groupBy) {
+            GroupAssetsBy.month => HeaderType.month,
+            GroupAssetsBy.day || GroupAssetsBy.auto => HeaderType.day,
+            GroupAssetsBy.none => HeaderType.none,
+          };
       final headerExtent = SegmentBuilder.headerExtent(timelineHeader);
 
       final segmentStartOffset = startOffset;
@@ -62,9 +64,6 @@ class FixedSegmentBuilder extends SegmentBuilder {
       );
 
       assetIndex += assetCount;
-      if (bucket is TimeBucket) {
-        previousDate = bucket.date;
-      }
     }
     return segments;
   }

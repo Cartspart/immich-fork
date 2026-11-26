@@ -9,6 +9,7 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/datetime_extensions.dart';
 import 'package:immich_mobile/extensions/theme_extensions.dart';
+import 'package:immich_mobile/fork/timeline_view/hooks/header_hooks.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/providers/haptic_feedback.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/readonly_mode.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
@@ -62,7 +63,7 @@ class TimelineHeader extends HookWidget {
               Row(
                 children: [
                   Text(
-                    toBeginningOfSentenceCase(_formatMonth(date)),
+                    toBeginningOfSentenceCase(timelineViewHeaderLabel(bucket) ?? _formatMonth(date)), // FORK(timeline-view)
                     style: context.textTheme.labelLarge?.copyWith(fontSize: 24),
                   ),
                   const Spacer(),
@@ -73,7 +74,7 @@ class TimelineHeader extends HookWidget {
               Row(
                 children: [
                   Text(
-                    toBeginningOfSentenceCase(_formatDay(date)),
+                    toBeginningOfSentenceCase(timelineViewHeaderLabel(bucket) ?? _formatDay(date)), // FORK(timeline-view)
                     style: context.textTheme.labelLarge?.copyWith(fontSize: 15),
                   ),
                   const Spacer(),
