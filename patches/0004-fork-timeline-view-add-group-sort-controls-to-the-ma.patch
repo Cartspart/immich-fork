@@ -1,0 +1,67 @@
+From 5526b8a9a3414b169480f93d6ef51b5fe12856b7 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Wed, 25 Nov 2026 19:45:39 -0500
+Subject: [PATCH 4/6] fork(timeline-view): add group/sort controls to the main
+ photos tab
+
+Upstream files touched (marked FORK(timeline-view)):
+- providers/infrastructure/timeline.provider.dart: the global (photos tab)
+  timelineServiceProvider builds its service with createTimelineViewMainService
+  instead of TimelineFactory.main, so it honours the saved grouping and sort.
+- presentation/pages/dev/main_timeline.page.dart: passes the app bar that has
+  the two new buttons (top right) and turns month snapping off for the
+  no-grouping view.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/presentation/pages/dev/main_timeline.page.dart  | 5 +++++
+ mobile/lib/providers/infrastructure/timeline.provider.dart | 3 ++-
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/mobile/lib/presentation/pages/dev/main_timeline.page.dart b/mobile/lib/presentation/pages/dev/main_timeline.page.dart
+index 8b1a6c6..34134c2 100644
+--- a/mobile/lib/presentation/pages/dev/main_timeline.page.dart
++++ b/mobile/lib/presentation/pages/dev/main_timeline.page.dart
+@@ -1,6 +1,9 @@
+ import 'package:auto_route/auto_route.dart';
+ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
++import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
++import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_prefs.provider.dart'; // FORK(timeline-view)
++import 'package:immich_mobile/fork/timeline_view/widgets/timeline_view_buttons.dart'; // FORK(timeline-view)
+ import 'package:immich_mobile/presentation/widgets/feature_message/feature_message_dialog.widget.dart';
+ import 'package:immich_mobile/presentation/widgets/memory/memory_lane.widget.dart';
+ import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
+@@ -44,6 +47,8 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
+       topSliverWidget: const SliverToBoxAdapter(child: MemoryLane()),
+       topSliverWidgetHeight: hasMemories ? 200 : 0,
+       showStorageIndicator: true,
++      appBar: timelineViewMainAppBar(), // FORK(timeline-view): adds the group/sort buttons
++      snapToMonth: ref.watch(timelineViewSnapToMonthProvider(TimelineViewSurface.main)), // FORK(timeline-view)
+     );
+   }
+ }
+diff --git a/mobile/lib/providers/infrastructure/timeline.provider.dart b/mobile/lib/providers/infrastructure/timeline.provider.dart
+index 667b262..b0c6e99 100644
+--- a/mobile/lib/providers/infrastructure/timeline.provider.dart
++++ b/mobile/lib/providers/infrastructure/timeline.provider.dart
+@@ -1,6 +1,7 @@
+ import 'package:collection/collection.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/domain/services/timeline.service.dart';
++import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_services.dart'; // FORK(timeline-view)
+ import 'package:immich_mobile/presentation/widgets/timeline/timeline.state.dart';
+ import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
+ import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
+@@ -13,7 +14,7 @@ final timelineArgsProvider = Provider.autoDispose<TimelineArgs>(
+ final timelineServiceProvider = Provider<TimelineService>(
+   (ref) {
+     final timelineUsers = ref.watch(timelineUsersProvider).valueOrNull ?? [];
+-    final timelineService = ref.watch(timelineFactoryProvider).main(timelineUsers);
++    final timelineService = createTimelineViewMainService(ref, timelineUsers); // FORK(timeline-view)
+     ref.onDispose(timelineService.dispose);
+     return timelineService;
+   },
+-- 
+2.43.0
+
