@@ -21,6 +21,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      # The runner's disk is nearly full out of the box; the Android NDK, Rust and Flutter need several GB.
+      # Remove big toolchains this build never uses (NOT the Android SDK at /usr/local/lib/android).
+      - name: Free up disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/graalvm \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
+            /usr/local/julia* /usr/share/miniconda /opt/az /usr/local/aws-cli
+          sudo docker image prune --all --force || true
+          df -h /
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (same pin as upstream workflows)
         with:
           persist-credentials: false
