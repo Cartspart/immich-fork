@@ -9,6 +9,7 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/datetime_extensions.dart';
 import 'package:immich_mobile/extensions/theme_extensions.dart';
+import 'package:immich_mobile/fork/timeline_view/hooks/scrub_scroll_hooks.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/presentation/widgets/timeline/constants.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/segment.model.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.state.dart';
@@ -66,12 +67,13 @@ List<_Segment> _buildSegments({required List<Segment> layoutSegments, required d
   final formatter = DateFormat.yMMM(resolvedDateTimeLocale());
   DateTime? lastDate;
   double lastOffset = -offsetThreshold;
-  for (final layoutSegment in layoutSegments) {
-    final scrollPercentage = layoutSegment.startOffset / layoutSegments.last.endOffset;
+  // FORK(timeline-view): anchors instead of raw segments (same thing, except year labels and the continuous grid).
+  for (final anchor in timelineViewScrubberAnchors(layoutSegments)) {
+    final scrollPercentage = anchor.startOffset / layoutSegments.last.endOffset;
     final startOffset = scrollPercentage * timelineHeight;
 
-    final date = (layoutSegment.bucket as TimeBucket).date;
-    final label = formatter.format(date);
+    final date = anchor.date;
+    final label = anchor.label ?? formatter.format(date);
 
     final showSegment = lastOffset + offsetThreshold <= startOffset && (lastDate == null || date.year != lastDate.year);
 
