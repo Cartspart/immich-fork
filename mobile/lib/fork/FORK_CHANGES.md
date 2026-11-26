@@ -55,7 +55,7 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
 4. Run analyze + tests.
 
 ## Building in the cloud (GitHub Actions)
-`.github/workflows/fork-android-build.yml` builds a debug-signed APK and runs `flutter analyze` + `flutter test test/fork`
+`.github/workflows/fork-android-build.yml` builds a release-mode, debug-signed APK and runs `flutter analyze` + `flutter test test/fork`
 on GitHub's Linux runners (needs no secrets). Create a **private** repo, push the fork branch, then
 Actions -> "Fork - Android build" -> Run workflow. Download the APK from the run's Artifacts
-(`immich-fork-debug-apk`). Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.
+(`immich-fork-release-apk`). Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.
