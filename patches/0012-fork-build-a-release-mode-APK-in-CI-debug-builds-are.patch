@@ -1,7 +1,7 @@
 From 9061dda69e9722d597e930f8b92b01ee544d144e Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Thu, 26 Nov 2026 04:47:08 -0500
-Subject: [PATCH 12/12] fork: build a release-mode APK in CI (debug builds are
+Subject: [PATCH 12/14] fork: build a release-mode APK in CI (debug builds are
  slow and show overflow banners)
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

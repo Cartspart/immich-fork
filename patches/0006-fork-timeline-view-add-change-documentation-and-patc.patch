@@ -1,7 +1,7 @@
 From e1398b82a0244349e4ec07b2e7ac01ae3fb19894 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Thu, 26 Nov 2026 02:28:32 -0500
-Subject: [PATCH 06/12] fork(timeline-view): add change documentation and patch
+Subject: [PATCH 06/14] fork(timeline-view): add change documentation and patch
  apply script
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
