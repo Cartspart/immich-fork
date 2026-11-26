@@ -59,6 +59,26 @@ album" picker. Each screen keeps its **own** saved choice (`TimelineViewSurface`
 | `widgets/common/person_sliver_app_bar.dart` | `TimelineViewButtons(person)` in `actions` |
 | `widgets/common/selection_sliver_app_bar.dart` | `TimelineViewButtons(picker)` in `actions` |
 
+### Removed: the "Group assets by" setting (Settings -> Photos layout)
+Upstream had a Day / Month toggle there. The fork's per-screen buttons replace it, so the toggle is gone and the saved
+value is **ignored** (it can no longer change what the fork shows, even if an old value is stored).
+
+| File | Change |
+|---|---|
+| `widgets/settings/asset_list_settings/asset_list_settings.dart` | `const GroupSettings()` entry and its import removed (the widget file `asset_list_group_settings.dart` is left untouched, now unused) |
+| `domain/services/timeline.service.dart` | `TimelineFactory.groupBy` always returns `GroupAssetsBy.day`; `_settingsRepository` kept with `// ignore: unused_field` so the constructor is unchanged |
+| `presentation/widgets/timeline/timeline.state.dart` | `groupBy = groupByArg ?? GroupAssetsBy.day` (no longer watches the setting; one less rebuild trigger); unused `settings.provider` import removed |
+
+### Performance notes (why the code is shaped the way it is)
+- Grouping never touches SQL: day buckets are merged in memory in one O(days) pass; changing zoom does not redo it.
+- SQL sorts (modified / added) load the **ordered id list once** per data change (`_AssetOrder` in
+  `data/sorted_timeline_queries.dart`) and serve pages as slices, hydrating only the visible page (rows + device-copy
+  lookup by checksum, which is indexed). The first version re-sorted the whole library per page.
+- In-memory sorts (`data/in_memory_sorted_query.dart`) re-run only when the upstream query emits.
+- Header date formatters are created once per (format, locale) (`logic/header_labels.dart`).
+- Each screen's service watches only its own saved prefs, so changing one screen never rebuilds another.
+- Saving prefs is fire-and-forget after the in-memory update, so the UI reacts immediately.
+
 ## Feature: copy-image (copy to clipboard in the viewer's three-dot menu)
 "Copy image" appears directly above "Download" for images (Android only).
 - `lib/fork/copy_image/copy_image_service.dart` prepares one file: the on-device original if it is JPEG/PNG/WebP/GIF
@@ -86,10 +106,12 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
 
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
-2. Diff `lib/data/db/main/query/merged_asset.drift`; if filters changed, mirror them in `sorted_timeline_sql.dart`
+2. Also check the settings page still lists the group setting where `asset_list_settings.dart` was patched, and that
+   `TimelineFactory`/`timeline.state.dart` did not start reading `groupAssetsBy` again.
+3. Diff `lib/data/db/main/query/merged_asset.drift`; if filters changed, mirror them in `sorted_timeline_sql.dart`
    (`_remoteMainFilter`, `_localMainFilter`).
-3. Re-check signatures: `TimelineQuery`, `Segment/FixedSegment`, `HeaderType`, `ImmichSliverAppBar`, `toDto`.
-4. Run analyze + tests.
+4. Re-check signatures: `TimelineQuery`, `Segment/FixedSegment`, `HeaderType`, `ImmichSliverAppBar`, `toDto`.
+5. Run analyze + tests.
 
 ## Building in the cloud (GitHub Actions)
 `.github/workflows/fork-android-build.yml` builds a release-mode, debug-signed APK and runs `flutter analyze` + `flutter test test/fork`

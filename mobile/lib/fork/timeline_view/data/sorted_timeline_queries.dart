@@ -26,18 +26,47 @@ class TimelineViewSortedQueries {
   const TimelineViewSortedQueries(this._db);
 
   /// Main timeline (own + partner assets and not-yet-backed-up device assets).
-  TimelineQuery main(List<String> userIds, TimelineSortField sort) => (
-    bucketSource: () => _watchMainBuckets(userIds, sort),
-    assetSource: (offset, count) => _loadMainAssets(userIds, sort, offset: offset, count: count),
-    origin: TimelineOrigin.main,
-  );
+  TimelineQuery main(List<String> userIds, TimelineSortField sort) {
+    final order = _AssetOrder(
+      load: () => userIds.isEmpty
+          ? Future.value(const <_AssetKey>[])
+          : _loadKeys(SortedTimelineSql.mainAssetOrder(userIds, sort), {
+              _db.remoteAssetEntity,
+              _db.localAssetEntity,
+              _db.stackEntity,
+              _db.localAlbumAssetEntity,
+              _db.localAlbumEntity,
+            }),
+    );
+    return (
+      bucketSource: () => _watchMainBuckets(userIds, sort).map(order.invalidateOn),
+      assetSource: (offset, count) => order.page(offset, count, _hydrate),
+      origin: TimelineOrigin.main,
+    );
+  }
 
   /// A remote album, ordered ascending or descending according to the album's own order setting.
-  TimelineQuery remoteAlbum(String albumId, TimelineSortField sort) => (
-    bucketSource: () => _watchAlbumBuckets(albumId, sort),
-    assetSource: (offset, count) => _loadAlbumAssets(albumId, sort, offset: offset, count: count),
-    origin: TimelineOrigin.remoteAlbum,
-  );
+  TimelineQuery remoteAlbum(String albumId, TimelineSortField sort) {
+    final order = _AssetOrder(
+      load: () async {
+        final album = await (_db.remoteAlbumEntity.select()..where((row) => row.id.equals(albumId))).getSingleOrNull();
+        if (album == null) {
+          return const <_AssetKey>[];
+        }
+        final statement = SortedTimelineSql.albumAssetOrder(
+          albumId,
+          sort,
+          ascending: album.order == AlbumAssetOrder.asc,
+        );
+        return _loadKeys(statement, {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity});
+      },
+    );
+    return (
+      bucketSource: () => _watchAlbumBuckets(albumId, sort).map(order.invalidateOn),
+      assetSource: (offset, count) => order.page(offset, count, _hydrate),
+      origin: TimelineOrigin.remoteAlbum,
+    );
+  }
 
   Stream<List<Bucket>> _watchMainBuckets(List<String> userIds, TimelineSortField sort) {
     if (userIds.isEmpty) {
@@ -58,19 +87,6 @@ class TimelineViewSortedQueries {
         )
         .watch()
         .map(_toBuckets);
-  }
-
-  Future<List<BaseAsset>> _loadMainAssets(
-    List<String> userIds,
-    TimelineSortField sort, {
-    required int offset,
-    required int count,
-  }) {
-    if (userIds.isEmpty) {
-      return Future.value(const <BaseAsset>[]);
-    }
-    final statement = SortedTimelineSql.mainAssetKeys(userIds, sort, offset: offset, count: count);
-    return _loadAssets(statement);
   }
 
   Stream<List<Bucket>> _watchAlbumBuckets(String albumId, TimelineSortField sort) {
@@ -94,26 +110,6 @@ class TimelineViewSortedQueries {
     });
   }
 
-  Future<List<BaseAsset>> _loadAlbumAssets(
-    String albumId,
-    TimelineSortField sort, {
-    required int offset,
-    required int count,
-  }) async {
-    final album = await (_db.remoteAlbumEntity.select()..where((row) => row.id.equals(albumId))).getSingleOrNull();
-    if (album == null) {
-      return const <BaseAsset>[];
-    }
-    final statement = SortedTimelineSql.albumAssetKeys(
-      albumId,
-      sort,
-      ascending: album.order == AlbumAssetOrder.asc,
-      offset: offset,
-      count: count,
-    );
-    return _loadAssets(statement);
-  }
-
   List<Bucket> _toBuckets(List<QueryRow> rows) {
     return [
       for (final row in rows)
@@ -121,25 +117,18 @@ class TimelineViewSortedQueries {
     ];
   }
 
-  Future<List<BaseAsset>> _loadAssets(SqlStatement statement) {
+  Future<List<_AssetKey>> _loadKeys(SqlStatement statement, Set<ResultSetImplementation> readsFrom) async {
+    final rows = await _db.customSelect(statement.sql, variables: statement.variables, readsFrom: readsFrom).get();
+    return [for (final row in rows) (isRemote: row.read<String>('kind') == 'r', id: row.read<String>('id'))];
+  }
+
+  /// Loads the full assets for one page of keys, in the page's order. Runs in one transaction so every lookup sees
+  /// the same data.
+  Future<List<BaseAsset>> _hydrate(List<_AssetKey> keys) {
+    if (keys.isEmpty) {
+      return Future.value(const <BaseAsset>[]);
+    }
     return _db.transaction(() async {
-      final keyRows = await _db
-          .customSelect(
-            statement.sql,
-            variables: statement.variables,
-            readsFrom: {_db.remoteAssetEntity, _db.localAssetEntity, _db.remoteAlbumAssetEntity},
-          )
-          .get();
-
-      final keys = [
-        for (final row in keyRows)
-          (
-            isRemote: row.read<String>('kind') == 'r',
-            id: row.read<String>('id'),
-            localId: row.readNullable<String>('local_id'),
-          ),
-      ];
-
       final remoteIds = [
         for (final key in keys)
           if (key.isRemote) key.id,
@@ -157,6 +146,20 @@ class TimelineViewSortedQueries {
         }
       }
 
+      // Link server assets to the device copy with the same checksum (what upstream's SQL does per row), but only for
+      // the assets of this page.
+      final deviceIdByChecksum = <String, String>{};
+      final checksums = {for (final row in remoteRows.values) row.checksum};
+      if (checksums.isNotEmpty) {
+        final rows = await (_db.select(_db.localAssetEntity)..where((row) => row.checksum.isIn(checksums))).get();
+        for (final row in rows) {
+          final checksum = row.checksum;
+          if (checksum != null) {
+            deviceIdByChecksum.putIfAbsent(checksum, () => row.id);
+          }
+        }
+      }
+
       final localRows = <String, LocalAssetEntityData>{};
       if (localIds.isNotEmpty) {
         final rows = await (_db.select(_db.localAssetEntity)..where((row) => row.id.isIn(localIds))).get();
@@ -170,7 +173,7 @@ class TimelineViewSortedQueries {
         if (key.isRemote) {
           final row = remoteRows[key.id];
           if (row != null) {
-            assets.add(row.toDto(localId: key.localId));
+            assets.add(row.toDto(localId: deviceIdByChecksum[row.checksum]));
           }
         } else {
           final row = localRows[key.id];
@@ -181,5 +184,41 @@ class TimelineViewSortedQueries {
       }
       return assets;
     });
+  }
+}
+
+typedef _AssetKey = ({bool isRemote, String id});
+
+/// The ordered list of asset keys for one query, loaded once and reused for every page.
+///
+/// It is dropped whenever the bucket stream emits (the bucket query watches the same tables, so that is exactly when
+/// the data changed); the next page request then reloads it. Concurrent page requests share one in-flight load.
+class _AssetOrder {
+  final Future<List<_AssetKey>> Function() load;
+  Future<List<_AssetKey>>? _keys;
+
+  _AssetOrder({required this.load});
+
+  /// Pass-through for the bucket stream that marks the cached order as stale.
+  List<Bucket> invalidateOn(List<Bucket> buckets) {
+    _keys = null;
+    return buckets;
+  }
+
+  Future<List<BaseAsset>> page(int offset, int count, Future<List<BaseAsset>> Function(List<_AssetKey>) hydrate) async {
+    final pending = _keys ??= load();
+    final List<_AssetKey> keys;
+    try {
+      keys = await pending;
+    } catch (_) {
+      if (identical(_keys, pending)) {
+        _keys = null; // do not cache a failure
+      }
+      rethrow;
+    }
+    if (offset >= keys.length) {
+      return const <BaseAsset>[];
+    }
+    return hydrate(keys.sublist(offset, (offset + count).clamp(0, keys.length)));
   }
 }

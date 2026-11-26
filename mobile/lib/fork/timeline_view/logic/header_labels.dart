@@ -5,6 +5,20 @@ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart
 
 const String _rangeSeparator = ' – ';
 
+// Building a DateFormat parses its pattern and loads locale data, which is too slow to repeat for every header that
+// scrolls into view. There are only a handful of (pattern, locale) combinations, so each is created once.
+final Map<(String, String), DateFormat> _formats = {};
+
+DateFormat _cached(String skeleton, String locale, DateFormat Function(String locale) create) =>
+    _formats.putIfAbsent((skeleton, locale), () => create(locale));
+
+// Named constructors on purpose: they build *localized* skeletons ("MMMd" -> "Nov 22" / "22 nov."), unlike the
+// plain DateFormat('...') constructor which treats its argument as a literal pattern.
+DateFormat _yearMonth(String locale) => _cached('yMMMM', locale, DateFormat.yMMMM);
+DateFormat _yearOnly(String locale) => _cached('y', locale, DateFormat.y);
+DateFormat _monthDay(String locale) => _cached('MMMd', locale, DateFormat.MMMd);
+DateFormat _yearMonthDay(String locale) => _cached('yMMMd', locale, DateFormat.yMMMd);
+
 /// Text of the section header for [bucket], or `null` when upstream's own day formatting should be used
 /// ([TimelineGrouping.day] sections and [TimelineGrouping.none], which has no header at all).
 ///
@@ -13,8 +27,8 @@ String? groupedHeaderLabel(GroupedTimeBucket bucket, {String? locale}) {
   final resolvedLocale = locale ?? resolvedDateTimeLocale();
   return switch (bucket.grouping) {
     TimelineGrouping.week => _formatRange(bucket.rangeStart, bucket.rangeEnd, resolvedLocale),
-    TimelineGrouping.month => DateFormat.yMMMM(resolvedLocale).format(bucket.rangeStart),
-    TimelineGrouping.year => DateFormat.y(resolvedLocale).format(bucket.rangeStart),
+    TimelineGrouping.month => _yearMonth(resolvedLocale).format(bucket.rangeStart),
+    TimelineGrouping.year => _yearOnly(resolvedLocale).format(bucket.rangeStart),
     TimelineGrouping.day || TimelineGrouping.none => null,
   };
 }
@@ -25,11 +39,11 @@ String? groupedScrubberLabel(GroupedTimeBucket bucket, {String? locale}) {
   if (bucket.grouping != TimelineGrouping.year) {
     return null;
   }
-  return DateFormat.y(locale ?? resolvedDateTimeLocale()).format(bucket.rangeStart);
+  return _yearOnly(locale ?? resolvedDateTimeLocale()).format(bucket.rangeStart);
 }
 
 /// "Nov 22 – Nov 28, 2026" within one year, "Dec 27, 2026 – Jan 2, 2027" across a year boundary.
 String _formatRange(DateTime start, DateTime end, String locale) {
-  final startFormat = start.year == end.year ? DateFormat.MMMd(locale) : DateFormat.yMMMd(locale);
-  return '${startFormat.format(start)}$_rangeSeparator${DateFormat.yMMMd(locale).format(end)}';
+  final startFormat = start.year == end.year ? _monthDay(locale) : _yearMonthDay(locale);
+  return '${startFormat.format(start)}$_rangeSeparator${_yearMonthDay(locale).format(end)}';
 }

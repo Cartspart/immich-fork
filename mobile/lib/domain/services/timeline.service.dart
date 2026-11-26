@@ -40,15 +40,14 @@ enum TimelineOrigin {
 
 class TimelineFactory {
   final TimelineRepository _timelineRepository;
+  // ignore: unused_field -- FORK(timeline-view): only read by the removed group-by setting; kept so the constructor stays patch-compatible
   final SettingsRepository _settingsRepository;
 
   const TimelineFactory({required this._timelineRepository, required this._settingsRepository});
 
-  GroupAssetsBy get groupBy {
-    final group = _settingsRepository.appConfig.timeline.groupAssetsBy;
-    // We do not support auto grouping in the new timeline yet, fallback to day grouping
-    return group == GroupAssetsBy.auto ? GroupAssetsBy.day : group;
-  }
+  // FORK(timeline-view): the saved "group assets by" setting no longer exists in the UI and is ignored. Upstream
+  // queries always produce day buckets; the fork regroups them per screen (see fork/timeline_view).
+  GroupAssetsBy get groupBy => GroupAssetsBy.day;
 
   TimelineService main(List<String> timelineUsers) => TimelineService(_timelineRepository.main(timelineUsers, groupBy));
 

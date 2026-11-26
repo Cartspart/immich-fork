@@ -12,9 +12,9 @@ void main() {
     for (final sort in sorts) {
       final statements = [
         SortedTimelineSql.mainBuckets(users, sort),
-        SortedTimelineSql.mainAssetKeys(users, sort, offset: 10, count: 20),
+        SortedTimelineSql.mainAssetOrder(users, sort),
         SortedTimelineSql.albumBuckets('album', sort, ascending: true),
-        SortedTimelineSql.albumAssetKeys('album', sort, ascending: false, offset: 0, count: 5),
+        SortedTimelineSql.albumAssetOrder('album', sort, ascending: false),
       ];
       for (final statement in statements) {
         expect(statement.variables, hasLength(placeholders(statement.sql)), reason: '$sort\n${statement.sql}');
@@ -27,17 +27,18 @@ void main() {
     expect(statement.variables, hasLength(users.length * 2));
   });
 
-  test('limit and offset are the last two variables of a page query', () {
-    final statement = SortedTimelineSql.mainAssetKeys(users, TimelineSortField.added, offset: 40, count: 10);
-    final values = statement.variables.map((v) => v.value).toList();
-    expect(values.sublist(values.length - 2), [10, 40]);
-    expect(statement.sql.trimRight(), endsWith('LIMIT ? OFFSET ?'));
+  test('the asset order is returned whole (paging happens in memory on the cached key list)', () {
+    final sql = SortedTimelineSql.mainAssetOrder(users, TimelineSortField.added).sql;
+    expect(sql, isNot(contains('LIMIT')));
+    expect(sql, isNot(contains('OFFSET')));
+    // Only ids are selected: no per-row correlated lookups for assets that are never shown.
+    expect(sql, isNot(contains('local_id')));
   });
 
   test('bucket and asset queries group and order by the same day expression', () {
     for (final sort in sorts) {
       final buckets = SortedTimelineSql.mainBuckets(users, sort).sql;
-      final assets = SortedTimelineSql.mainAssetKeys(users, sort, offset: 0, count: 1).sql;
+      final assets = SortedTimelineSql.mainAssetOrder(users, sort).sql;
       // The first day expression in each statement is the remote-asset one; lazy match copes with nested parentheses.
       final dayExpression = RegExp(r"COALESCE\(date\(.*?, 'localtime'\), '1970-01-01'\)");
       expect(dayExpression.stringMatch(buckets), isNotNull);

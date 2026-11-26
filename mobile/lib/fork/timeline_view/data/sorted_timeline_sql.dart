@@ -18,7 +18,7 @@ class SqlStatement {
 /// default sort keeps using upstream's query untouched.
 ///
 /// ## Contract with the timeline
-/// For a given sort, the bucket query and the asset query MUST agree: assets are ordered by `(day DESC, timestamp DESC,
+/// For a given sort, the bucket query and the asset-order query MUST agree: assets are ordered by `(day DESC, timestamp DESC,
 /// id DESC)` where `day` is the very same expression the bucket query groups by. That keeps every bucket's assets
 /// contiguous, which is what lets the UI pair "rows of N assets" with headers by running offset.
 ///
@@ -108,27 +108,21 @@ ORDER BY sort_day DESC''';
     return SqlStatement(sql, variables);
   }
 
-  /// One page of asset keys (`kind` = 'r' remote / 'l' device-only, `id`, `local_id`) for the main timeline.
-  static SqlStatement mainAssetKeys(
-    List<String> userIds,
-    TimelineSortField sort, {
-    required int offset,
-    required int count,
-  }) {
+  /// Every asset key (`kind` = 'r' remote / 'l' device-only, `id`) of the main timeline in display order.
+  ///
+  /// Returned whole (ids only, so it is small) and cached by the caller; pages are then slices of that list. This
+  /// avoids re-sorting the entire library for every page request, which a LIMIT/OFFSET query would do.
+  static SqlStatement mainAssetOrder(List<String> userIds, TimelineSortField sort) {
     final variables = <Variable>[];
     final remoteFilter = _remoteMainFilter(userIds, variables);
     final localFilter = _localMainFilter(userIds, variables);
-    variables
-      ..add(Variable.withInt(count))
-      ..add(Variable.withInt(offset));
     final sql =
         '''
-SELECT kind, id, local_id
+SELECT kind, id
 FROM (
   SELECT
     'r' AS kind,
     rae.id AS id,
-    (SELECT lae2.id FROM local_asset_entity lae2 WHERE lae2.checksum = rae.checksum LIMIT 1) AS local_id,
     ${_day(_remoteTimestamp(sort))} AS sort_day,
     ${_order(_remoteTimestamp(sort))} AS sort_ts
   FROM remote_asset_entity rae
@@ -138,14 +132,12 @@ FROM (
   SELECT
     'l' AS kind,
     lae.id AS id,
-    NULL AS local_id,
     ${_day(_localTimestamp(sort))} AS sort_day,
     ${_order(_localTimestamp(sort))} AS sort_ts
   FROM local_asset_entity lae
   WHERE $localFilter
 )
-ORDER BY sort_day DESC, sort_ts DESC, id DESC
-LIMIT ? OFFSET ?''';
+ORDER BY sort_day DESC, sort_ts DESC, id DESC''';
     return SqlStatement(sql, variables);
   }
 
@@ -163,26 +155,16 @@ ORDER BY bucket_date $direction''';
     return SqlStatement(sql, [Variable.withString(albumId)]);
   }
 
-  /// One page of asset keys for a remote album, in the same order as [albumBuckets].
-  static SqlStatement albumAssetKeys(
-    String albumId,
-    TimelineSortField sort, {
-    required bool ascending,
-    required int offset,
-    required int count,
-  }) {
+  /// Every asset key of a remote album in the same order as [albumBuckets] (see [mainAssetOrder] for why it is whole).
+  static SqlStatement albumAssetOrder(String albumId, TimelineSortField sort, {required bool ascending}) {
     final direction = ascending ? 'ASC' : 'DESC';
     final sql =
         '''
-SELECT
-  'r' AS kind,
-  rae.id AS id,
-  (SELECT lae.id FROM local_asset_entity lae WHERE lae.checksum = rae.checksum LIMIT 1) AS local_id
+SELECT 'r' AS kind, rae.id AS id
 FROM remote_asset_entity rae
 INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
 WHERE rae.deleted_at IS NULL AND raa.album_id = ?
-ORDER BY ${_day(_remoteTimestamp(sort))} $direction, ${_order(_remoteTimestamp(sort))} $direction, rae.id $direction
-LIMIT ? OFFSET ?''';
-    return SqlStatement(sql, [Variable.withString(albumId), Variable.withInt(count), Variable.withInt(offset)]);
+ORDER BY ${_day(_remoteTimestamp(sort))} $direction, ${_order(_remoteTimestamp(sort))} $direction, rae.id $direction''';
+    return SqlStatement(sql, [Variable.withString(albumId)]);
   }
 }

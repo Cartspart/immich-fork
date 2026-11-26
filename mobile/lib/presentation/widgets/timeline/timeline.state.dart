@@ -7,7 +7,6 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/constants.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/fixed/segment_builder.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/segment.model.dart';
-import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 
 part 'timeline.state.freezed.dart';
@@ -75,7 +74,8 @@ final timelineSegmentProvider = StreamProvider.autoDispose<List<Segment>>((ref) 
   final availableTileWidth = maxWidth - (spacing * (columnCount - 1));
   final tileExtent = math.max(0, availableTileWidth) / columnCount;
 
-  final groupBy = groupByArg ?? ref.watch(appConfigProvider.select((config) => config.timeline.groupAssetsBy));
+  // FORK(timeline-view): the saved "group assets by" setting was removed and is ignored; default is day.
+  final groupBy = groupByArg ?? GroupAssetsBy.day;
 
   final timelineService = ref.watch(timelineServiceProvider);
   yield* timelineService.watchBuckets().map((buckets) {
@@ -84,7 +84,7 @@ final timelineSegmentProvider = StreamProvider.autoDispose<List<Segment>>((ref) 
       tileHeight: tileExtent,
       columnCount: columnCount,
       spacing: spacing,
-      groupBy: groupBy!,
+      groupBy: groupBy,
     ).generate();
   });
 }, dependencies: [timelineServiceProvider, timelineArgsProvider]);

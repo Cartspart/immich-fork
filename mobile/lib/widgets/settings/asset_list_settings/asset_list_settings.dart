@@ -6,7 +6,6 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/providers/app_settings.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
-import 'package:immich_mobile/widgets/settings/asset_list_settings/asset_list_group_settings.dart';
 import 'package:immich_mobile/widgets/settings/asset_list_settings/asset_list_layout_settings.dart';
 import 'package:immich_ui/immich_ui.dart';
 
@@ -39,7 +38,8 @@ class AssetListSettings extends HookConsumerWidget {
         },
       ),
       const LayoutSettings(),
-      const GroupSettings(),
+      // FORK(timeline-view): the "Group assets by" setting (GroupSettings) was removed; grouping is chosen with the
+      // buttons on each photo screen instead. See fork/FORK_CHANGES.md.
     ];
 
     return SettingsSubPageScaffold(settings: assetListSetting, showDivider: true);
