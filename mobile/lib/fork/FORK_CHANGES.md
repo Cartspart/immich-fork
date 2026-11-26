@@ -34,6 +34,43 @@ Find every hook with: `git grep -n "FORK(timeline-view)" -- mobile/lib`
 | `presentation/pages/remote_album.page.dart` | service via `createTimelineViewAlbumService`, `snapToMonth` from prefs |
 | `widgets/common/remote_album_sliver_app_bar.dart` | `const TimelineViewButtons.albumAppBar()` in `actions` |
 
+### Extended to every other photo view (second round)
+The same group + sort buttons now exist on: Favorites, Archive, Trash, Locked folder, Recently added, Recently taken,
+Videos, device albums (local album), partner photos, place pages, person pages and the "select photos to add to an
+album" picker. Each screen keeps its **own** saved choice (`TimelineViewSurface`; the persisted JSON keeps the old
+`main`/`album` keys and adds one key per surface, so older saved data still loads).
+
+- Hook: each page's `timelineFactoryProvider....` line is replaced by
+  `createTimelineViewService(ref, TimelineViewSurface.x, (repo, by) => repo.query(..., by))`
+  (`providers/timeline_view_services.dart`). Grouping works on any query unchanged.
+- Sorting by date modified / added on these screens is done **in memory** (`data/in_memory_sorted_query.dart`): the
+  screen's own upstream query supplies its assets, the fork re-sorts them and rebuilds day buckets. The photos tab,
+  albums and the picker still use the SQL versions. In-memory means very large sets (e.g. a huge archive) load
+  all assets for that screen once.
+- Buttons: `MesmerizingSliverAppBar` got an optional `viewSurface` parameter; `PersonSliverAppBar`,
+  `SelectionSliverAppBar` (the picker's bar) and the Trash `SliverAppBar` got the buttons added to `actions`.
+- Not yet changed: the scrubber month-snap toggle (`snapToMonth`) is only wired for the photos tab and albums.
+
+### Upstream hook points for this round
+| File | Change |
+|---|---|
+| `presentation/pages/{favorite,archive,trash,locked_folder,recently_added,recently_taken,video,local_timeline,partner_detail,place_detail,person,asset_selection_timeline}.page.dart` | service line replaced by `createTimelineViewService(...)` + 2 imports; Mesmerizing pages also pass `viewSurface:` |
+| `widgets/common/mesmerizing_sliver_app_bar.dart` | optional `viewSurface` field + `actions` |
+| `widgets/common/person_sliver_app_bar.dart` | `TimelineViewButtons(person)` in `actions` |
+| `widgets/common/selection_sliver_app_bar.dart` | `TimelineViewButtons(picker)` in `actions` |
+
+## Feature: copy-image (copy to clipboard in the viewer's three-dot menu)
+"Copy image" appears directly above "Download" for images (Android only).
+- `lib/fork/copy_image/copy_image_service.dart` prepares one file: the on-device original if it is JPEG/PNG/WebP/GIF
+  (and not server-edited), otherwise the server preview rendition (HEIC, edited photos), else any local file.
+- Android native: `android/app/src/main/kotlin/app/alextran/immich/fork/CopyImageChannel.kt` (MethodChannel
+  `fork.copy_image/clipboard`) wraps the file in a `content://` URI via a `FileProvider` and sets the clipboard.
+- Hooks: `utils/action_button.utils.dart` (enum value `copyToClipboard` directly before `download`, `shouldShow`,
+  `buildButton`, 2 imports), `AndroidManifest.xml` (`<provider>` with authority `${applicationId}.fork.copy_image`),
+  `res/xml/fork_copy_image_paths.xml` (new), `MainActivity.kt` (2 lines; the file uses CRLF line endings, keep them).
+- The paste target must accept images (messaging apps, notes, editors); some apps only accept images via their own
+  attach button.
+
 ### Behavior notes
 - Removing `HeaderType.monthAndDay` use is global: all timelines using `FixedSegmentBuilder` lose month separators.
 - UI strings are English constants in `widgets/timeline_view_buttons.dart` and `logic/header_labels.dart` (i18n JSON untouched).

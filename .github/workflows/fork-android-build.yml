@@ -59,7 +59,7 @@ jobs:
         id: analyze
         continue-on-error: true
         working-directory: ./mobile
-        run: flutter analyze lib/fork test/fork lib/presentation lib/providers/infrastructure lib/widgets/common
+        run: flutter analyze lib/fork test/fork lib/presentation lib/providers/infrastructure lib/widgets/common lib/utils
 
       - name: Test fork code
         id: test

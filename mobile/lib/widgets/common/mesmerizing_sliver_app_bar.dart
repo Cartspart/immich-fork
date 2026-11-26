@@ -4,15 +4,20 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/widgets/timeline_view_buttons.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/presentation/widgets/sliver_app_bar/item_count_text.widget.dart';
 import 'package:immich_mobile/presentation/widgets/sliver_app_bar/random_asset_background_image.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 
 class MesmerizingSliverAppBar extends ConsumerStatefulWidget {
-  const MesmerizingSliverAppBar({super.key, required this.title});
+  const MesmerizingSliverAppBar({super.key, required this.title, this.viewSurface}); // FORK(timeline-view): viewSurface
 
   final String title;
+
+  /// FORK(timeline-view): when set, the group/sort buttons for that screen are shown in the app bar.
+  final TimelineViewSurface? viewSurface;
   @override
   ConsumerState<MesmerizingSliverAppBar> createState() => _MesmerizingSliverAppBarState();
 }
@@ -47,6 +52,8 @@ class _MesmerizingSliverAppBarState extends ConsumerState<MesmerizingSliverAppBa
       pinned: true,
       snap: false,
       elevation: 0,
+      // FORK(timeline-view): group/sort buttons
+      actions: [if (widget.viewSurface != null) TimelineViewButtons(surface: widget.viewSurface!, followAlbumAppBarStyle: true)],
       leading: hideWhenSelecting(
         IconButton(
           icon: Icon(

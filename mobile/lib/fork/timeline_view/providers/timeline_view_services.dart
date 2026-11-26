@@ -1,46 +1,63 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/fork/timeline_view/data/in_memory_sorted_query.dart';
 import 'package:immich_mobile/fork/timeline_view/data/sorted_timeline_queries.dart';
 import 'package:immich_mobile/fork/timeline_view/logic/bucket_regrouper.dart';
 import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart';
 import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_prefs.provider.dart';
+import 'package:immich_mobile/infrastructure/repositories/timeline.repository.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 
-// Builders for the timeline services used by the photos tab and by albums. Upstream providers call these instead of
-// `TimelineFactory.main` / `TimelineFactory.remoteAlbum`.
+// Builders for the timeline services of every screen that has the grouping/sort buttons. Upstream providers/pages call
+// these instead of the matching `TimelineFactory.*` method.
 //
 // Contract, same as the upstream code they replace: the *caller* registers `ref.onDispose(service.dispose)`.
 //
-// Both builders `ref.watch` the prefs of their own surface only, so changing the album's grouping never rebuilds the
-// photos tab's service (and vice versa).
+// Each builder `ref.watch`es the prefs of its own surface only, so changing one screen's grouping never rebuilds
+// another screen's service.
 
 /// The main (photos tab) timeline for [timelineUsers], honouring the saved grouping and sort.
-TimelineService createTimelineViewMainService(Ref ref, List<String> timelineUsers) {
-  final prefs = ref.watch(timelineViewPrefsProvider.select((value) => value.valueOrNull?.main));
+TimelineService createTimelineViewMainService(Ref ref, List<String> timelineUsers) => createTimelineViewService(
+  ref,
+  TimelineViewSurface.main,
+  (repo, groupBy) => repo.main(timelineUsers, groupBy),
+  sqlSorted: (queries, sort) => queries.main(timelineUsers, sort),
+);
+
+/// The timeline for the remote album [albumId], honouring the album screen's saved grouping and sort.
+TimelineService createTimelineViewAlbumService(Ref ref, String albumId) => createTimelineViewService(
+  ref,
+  TimelineViewSurface.album,
+  (repo, groupBy) => repo.remoteAlbum(albumId, groupBy),
+  sqlSorted: (queries, sort) => queries.remoteAlbum(albumId, sort),
+);
+
+/// Builds the service for any other screen.
+///
+/// [upstreamQuery] is the screen's own upstream query, e.g. `(repo, by) => repo.favorite(userId, by)`; it is always
+/// asked for day buckets (the fork regroups them). Sorting by date taken uses it as is. Other sorts use [sqlSorted]
+/// when the screen has a dedicated SQL version, otherwise [InMemorySortedQuery] re-sorts the upstream assets.
+TimelineService createTimelineViewService(
+  Ref ref,
+  TimelineViewSurface surface,
+  TimelineQuery Function(TimelineRepository repo, GroupAssetsBy groupBy) upstreamQuery, {
+  TimelineQuery Function(TimelineViewSortedQueries queries, TimelineSortField sort)? sqlSorted,
+}) {
+  final prefs = ref.watch(timelineViewPrefsProvider.select((value) => value.valueOrNull?.forSurface(surface)));
   if (prefs == null) {
+    // Prefs still loading: show nothing (rather than the default view) until they arrive and this provider re-runs.
+    // The origin is irrelevant while nothing is shown.
     return TimelineService(_pendingQuery(TimelineOrigin.main));
   }
 
   final db = ref.watch(driftProvider);
-  final base = prefs.sort == TimelineSortField.taken
-      // Upstream's own (indexed) query, forced to day-level buckets, which are then regrouped below.
-      ? db.timelineRepository.main(timelineUsers, GroupAssetsBy.day)
-      : TimelineViewSortedQueries(db).main(timelineUsers, prefs.sort);
-  return TimelineService(_withGrouping(base, prefs.grouping));
-}
-
-/// The timeline for the remote album [albumId], honouring the album screen's saved grouping and sort.
-TimelineService createTimelineViewAlbumService(Ref ref, String albumId) {
-  final prefs = ref.watch(timelineViewPrefsProvider.select((value) => value.valueOrNull?.album));
-  if (prefs == null) {
-    return TimelineService(_pendingQuery(TimelineOrigin.remoteAlbum));
-  }
-
-  final db = ref.watch(driftProvider);
-  final base = prefs.sort == TimelineSortField.taken
-      ? db.timelineRepository.remoteAlbum(albumId, GroupAssetsBy.day)
-      : TimelineViewSortedQueries(db).remoteAlbum(albumId, prefs.sort);
+  final upstream = upstreamQuery(db.timelineRepository, GroupAssetsBy.day);
+  final base = switch (prefs.sort) {
+    TimelineSortField.taken => upstream,
+    _ when sqlSorted != null => sqlSorted(TimelineViewSortedQueries(db), prefs.sort),
+    _ => InMemorySortedQuery(upstream, prefs.sort).query,
+  };
   return TimelineService(_withGrouping(base, prefs.grouping));
 }
 

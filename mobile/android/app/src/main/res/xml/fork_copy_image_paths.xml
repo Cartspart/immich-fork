@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FORK(copy-image): the only folder the clipboard FileProvider may hand out. Matches CopyImageService.cacheFolder. -->
+<paths>
+  <cache-path name="fork_copy_image" path="fork_copy_image/" />
+</paths>

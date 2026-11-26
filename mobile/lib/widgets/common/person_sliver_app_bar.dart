@@ -8,6 +8,8 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/datetime_extensions.dart';
+import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/widgets/timeline_view_buttons.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/presentation/widgets/sliver_app_bar/item_count_text.widget.dart';
@@ -89,6 +91,8 @@ class _MesmerizingSliverAppBarState extends ConsumerState<PersonSliverAppBar> {
         ),
       ),
       actions: [
+        // FORK(timeline-view): group/sort buttons
+        const TimelineViewButtons(surface: TimelineViewSurface.person, followAlbumAppBarStyle: true),
         hideWhenSelecting(
           IconButton(
             icon: Icon(Icons.more_vert, color: actionIconColor, shadows: actionIconShadows),

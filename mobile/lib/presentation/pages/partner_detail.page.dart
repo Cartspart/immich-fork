@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/user.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_services.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/presentation/widgets/bottom_sheet/partner_detail_bottom_sheet.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
@@ -23,13 +25,13 @@ class PartnerDetailPage extends StatelessWidget {
     return ProviderScope(
       overrides: [
         timelineServiceProvider.overrideWith((ref) {
-          final timelineService = ref.watch(timelineFactoryProvider).remoteAssets(partner.id);
+          final timelineService = createTimelineViewService(ref, TimelineViewSurface.partner, (repo, by) => repo.remote(partner.id, by)); // FORK(timeline-view)
           ref.onDispose(timelineService.dispose);
           return timelineService;
         }),
       ],
       child: Timeline(
-        appBar: MesmerizingSliverAppBar(title: partner.name),
+        appBar: MesmerizingSliverAppBar(title: partner.name, viewSurface: TimelineViewSurface.partner),
         topSliverWidget: _InfoBox(partner: partner),
         topSliverWidgetHeight: 110,
         bottomSheet: const PartnerDetailBottomSheet(),

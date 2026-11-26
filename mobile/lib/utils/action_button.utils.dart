@@ -6,6 +6,8 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/events.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/domain/utils/event_stream.dart';
+import 'package:immich_mobile/extensions/platform_extensions.dart'; // FORK(copy-image)
+import 'package:immich_mobile/fork/copy_image/copy_image.action.dart'; // FORK(copy-image)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/actions/action.widget.dart';
 import 'package:immich_mobile/presentation/actions/archive.action.dart';
@@ -68,6 +70,7 @@ enum ActionButtonType {
   setProfilePicture,
   viewInTimeline,
   slideshow,
+  copyToClipboard, // FORK(copy-image): must stay directly above `download` so it shows above it in the menu
   download,
   upload,
   openInBrowser,
@@ -99,6 +102,7 @@ enum ActionButtonType {
             !context.isInLockedView && //
             context.asset.hasRemote && //
             context.isArchived,
+      ActionButtonType.copyToClipboard => CurrentPlatform.isAndroid && context.asset.isImage, // FORK(copy-image)
       ActionButtonType.download =>
         !context.isInLockedView && //
             context.asset.hasRemote && //
@@ -176,6 +180,7 @@ enum ActionButtonType {
       ActionButtonType.slideshow => const ActionMenuItem(action: SlideshowAction()),
       ActionButtonType.archive ||
       ActionButtonType.unarchive => ActionMenuItem(action: ArchiveAction(source: context.source)),
+      ActionButtonType.copyToClipboard => ActionMenuItem(action: CopyImageAction(source: context.source)), // FORK(copy-image)
       ActionButtonType.download => ActionMenuItem(action: DownloadAction(source: context.source)),
       ActionButtonType.restoreTrash => ActionMenuItem(action: RestoreAction(source: context.source)),
       ActionButtonType.delete => ActionMenuItem(action: DeleteAction(source: context.source)),

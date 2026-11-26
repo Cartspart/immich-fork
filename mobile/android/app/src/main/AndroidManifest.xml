@@ -32,6 +32,17 @@
 
     <profileable android:shell="true" />
 
+    <!-- FORK(copy-image): lets other apps read the image placed on the clipboard -->
+    <provider
+      android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.fork.copy_image"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/fork_copy_image_paths" />
+    </provider>
+
     <service
       android:name="androidx.work.impl.foreground.SystemForegroundService"
       android:directBootAware="false"

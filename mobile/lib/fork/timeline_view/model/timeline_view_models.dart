@@ -31,7 +31,26 @@ enum TimelineSortField {
 }
 
 /// Screens that carry their own, separately persisted, view settings.
-enum TimelineViewSurface { main, album }
+///
+/// The enum value's `name` is the persisted JSON key, so never rename a value (add new ones instead).
+enum TimelineViewSurface {
+  main,
+  album,
+  favorite,
+  archive,
+  trash,
+  lockedFolder,
+  recentlyAdded,
+  recentlyTaken,
+  video,
+  localAlbum,
+  partner,
+  place,
+  person,
+
+  /// The "select photos to add to an album" picker.
+  picker,
+}
 
 /// Grouping + sort choice for a single screen.
 @immutable
@@ -74,41 +93,54 @@ class TimelineViewPrefs {
 }
 
 /// Everything that gets persisted: one [TimelineViewPrefs] per [TimelineViewSurface].
+///
+/// Surfaces that were never changed are simply absent and read as [TimelineViewPrefs.defaults]. The JSON keeps the
+/// version-1 shape (`main` / `album` keys) and adds one key per further surface, so older saved data still loads.
 @immutable
 class TimelineViewPrefsState {
-  final TimelineViewPrefs main;
-  final TimelineViewPrefs album;
+  final Map<TimelineViewSurface, TimelineViewPrefs> _bySurface;
 
-  const TimelineViewPrefsState({this.main = TimelineViewPrefs.defaults, this.album = TimelineViewPrefs.defaults});
+  const TimelineViewPrefsState([this._bySurface = const {}]);
 
   static const TimelineViewPrefsState defaults = TimelineViewPrefsState();
 
-  TimelineViewPrefs forSurface(TimelineViewSurface surface) => switch (surface) {
-    TimelineViewSurface.main => main,
-    TimelineViewSurface.album => album,
-  };
+  TimelineViewPrefs forSurface(TimelineViewSurface surface) => _bySurface[surface] ?? TimelineViewPrefs.defaults;
 
-  TimelineViewPrefsState withSurface(TimelineViewSurface surface, TimelineViewPrefs prefs) => switch (surface) {
-    TimelineViewSurface.main => TimelineViewPrefsState(main: prefs, album: album),
-    TimelineViewSurface.album => TimelineViewPrefsState(main: main, album: prefs),
-  };
+  TimelineViewPrefs get main => forSurface(TimelineViewSurface.main);
 
-  Map<String, Object?> toJson() => {'version': 1, 'main': main.toJson(), 'album': album.toJson()};
+  TimelineViewPrefs get album => forSurface(TimelineViewSurface.album);
+
+  TimelineViewPrefsState withSurface(TimelineViewSurface surface, TimelineViewPrefs prefs) {
+    final next = Map<TimelineViewSurface, TimelineViewPrefs>.of(_bySurface);
+    if (prefs == TimelineViewPrefs.defaults) {
+      next.remove(surface);
+    } else {
+      next[surface] = prefs;
+    }
+    return TimelineViewPrefsState(next);
+  }
+
+  Map<String, Object?> toJson() => {
+    'version': 1,
+    for (final surface in TimelineViewSurface.values) surface.name: forSurface(surface).toJson(),
+  };
 
   factory TimelineViewPrefsState.fromJson(Object? json) {
     if (json is! Map) {
       return defaults;
     }
-    return TimelineViewPrefsState(
-      main: TimelineViewPrefs.fromJson(json['main']),
-      album: TimelineViewPrefs.fromJson(json['album']),
-    );
+    var state = defaults;
+    for (final surface in TimelineViewSurface.values) {
+      state = state.withSurface(surface, TimelineViewPrefs.fromJson(json[surface.name]));
+    }
+    return state;
   }
 
   @override
   bool operator ==(Object other) =>
-      identical(this, other) || (other is TimelineViewPrefsState && other.main == main && other.album == album);
+      identical(this, other) ||
+      (other is TimelineViewPrefsState && TimelineViewSurface.values.every((s) => forSurface(s) == other.forSurface(s)));
 
   @override
-  int get hashCode => Object.hash(main, album);
+  int get hashCode => Object.hashAll(TimelineViewSurface.values.map(forSurface));
 }

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/widgets/timeline_view_buttons.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 
@@ -45,6 +47,7 @@ class _SelectionSliverAppBarState extends ConsumerState<SelectionSliverAppBar> {
       centerTitle: true,
       title: Text(context.t.selected_count(count: filteredAssets.length)),
       actions: [
+        const TimelineViewButtons(surface: TimelineViewSurface.picker), // FORK(timeline-view)
         TextButton(
           onPressed: () => onDone(filteredAssets),
           child: Text(
