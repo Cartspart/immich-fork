@@ -106,7 +106,7 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
 
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
-2. Also check the settings page still lists the group setting where `asset_list_settings.dart` was patched, and that
+2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
    `TimelineFactory`/`timeline.state.dart` did not start reading `groupAssetsBy` again.
 3. Diff `lib/data/db/main/query/merged_asset.drift`; if filters changed, mirror them in `sorted_timeline_sql.dart`
    (`_remoteMainFilter`, `_localMainFilter`).
