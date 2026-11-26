@@ -1,0 +1,548 @@
+From ff615bb0d7cd9af17f2af05df3ffb69a553f915a Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Thu, 26 Nov 2026 18:57:42 -0500
+Subject: [PATCH 16/16] fork(timeline-view): remove group-by setting, cache
+ sorted key order, cache date formats
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../lib/domain/services/timeline.service.dart |   9 +-
+ mobile/lib/fork/FORK_CHANGES.md               |  28 ++-
+ .../data/sorted_timeline_queries.dart         | 163 +++++++++++-------
+ .../data/sorted_timeline_sql.dart             |  44 ++---
+ .../timeline_view/logic/header_labels.dart    |  24 ++-
+ .../widgets/timeline/timeline.state.dart      |   6 +-
+ .../asset_list_settings.dart                  |   4 +-
+ .../sorted_timeline_sql_test.dart             |  17 +-
+ 8 files changed, 176 insertions(+), 119 deletions(-)
+
+diff --git a/mobile/lib/domain/services/timeline.service.dart b/mobile/lib/domain/services/timeline.service.dart
+index 5dc8ec3..f1c8216 100644
+--- a/mobile/lib/domain/services/timeline.service.dart
++++ b/mobile/lib/domain/services/timeline.service.dart
+@@ -40,15 +40,14 @@ enum TimelineOrigin {
+ 
+ class TimelineFactory {
+   final TimelineRepository _timelineRepository;
++  // ignore: unused_field -- FORK(timeline-view): only read by the removed group-by setting; kept so the constructor stays patch-compatible
+   final SettingsRepository _settingsRepository;
+ 
+   const TimelineFactory({required this._timelineRepository, required this._settingsRepository});
+ 
+-  GroupAssetsBy get groupBy {
+-    final group = _settingsRepository.appConfig.timeline.groupAssetsBy;
+-    // We do not support auto grouping in the new timeline yet, fallback to day grouping
+-    return group == GroupAssetsBy.auto ? GroupAssetsBy.day : group;
+-  }
++  // FORK(timeline-view): the saved "group assets by" setting no longer exists in the UI and is ignored. Upstream
++  // queries always produce day buckets; the fork regroups them per screen (see fork/timeline_view).
++  GroupAssetsBy get groupBy => GroupAssetsBy.day;
+ 
+   TimelineService main(List<String> timelineUsers) => TimelineService(_timelineRepository.main(timelineUsers, groupBy));
+ 
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index 9223ab0..77cbc5d 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -59,6 +59,26 @@ album" picker. Each screen keeps its **own** saved choice (`TimelineViewSurface`
+ | `widgets/common/person_sliver_app_bar.dart` | `TimelineViewButtons(person)` in `actions` |
+ | `widgets/common/selection_sliver_app_bar.dart` | `TimelineViewButtons(picker)` in `actions` |
+ 
++### Removed: the "Group assets by" setting (Settings -> Photos layout)
++Upstream had a Day / Month toggle there. The fork's per-screen buttons replace it, so the toggle is gone and the saved
++value is **ignored** (it can no longer change what the fork shows, even if an old value is stored).
++
++| File | Change |
++|---|---|
++| `widgets/settings/asset_list_settings/asset_list_settings.dart` | `const GroupSettings()` entry and its import removed (the widget file `asset_list_group_settings.dart` is left untouched, now unused) |
++| `domain/services/timeline.service.dart` | `TimelineFactory.groupBy` always returns `GroupAssetsBy.day`; `_settingsRepository` kept with `// ignore: unused_field` so the constructor is unchanged |
++| `presentation/widgets/timeline/timeline.state.dart` | `groupBy = groupByArg ?? GroupAssetsBy.day` (no longer watches the setting; one less rebuild trigger); unused `settings.provider` import removed |
++
++### Performance notes (why the code is shaped the way it is)
++- Grouping never touches SQL: day buckets are merged in memory in one O(days) pass; changing zoom does not redo it.
++- SQL sorts (modified / added) load the **ordered id list once** per data change (`_AssetOrder` in
++  `data/sorted_timeline_queries.dart`) and serve pages as slices, hydrating only the visible page (rows + device-copy
++  lookup by checksum, which is indexed). The first version re-sorted the whole library per page.
++- In-memory sorts (`data/in_memory_sorted_query.dart`) re-run only when the upstream query emits.
++- Header date formatters are created once per (format, locale) (`logic/header_labels.dart`).
++- Each screen's service watches only its own saved prefs, so changing one screen never rebuilds another.
++- Saving prefs is fire-and-forget after the in-memory update, so the UI reacts immediately.
++
+ ## Feature: copy-image (copy to clipboard in the viewer's three-dot menu)
+ "Copy image" appears directly above "Download" for images (Android only).
+ - `lib/fork/copy_image/copy_image_service.dart` prepares one file: the on-device original if it is JPEG/PNG/WebP/GIF
+@@ -86,10 +106,12 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
+ 
+ ## Updating to a new upstream version
+ 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
+-2. Diff `lib/data/db/main/query/merged_asset.drift`; if filters changed, mirror them in `sorted_timeline_sql.dart`
++2. Also check the settings page still lists the group setting where `asset_list_settings.dart` was patched, and that
++   `TimelineFactory`/`timeline.state.dart` did not start reading `groupAssetsBy` again.
++3. Diff `lib/data/db/main/query/merged_asset.drift`; if filters changed, mirror them in `sorted_timeline_sql.dart`
+    (`_remoteMainFilter`, `_localMainFilter`).
+-3. Re-check signatures: `TimelineQuery`, `Segment/FixedSegment`, `HeaderType`, `ImmichSliverAppBar`, `toDto`.
+-4. Run analyze + tests.
++4. Re-check signatures: `TimelineQuery`, `Segment/FixedSegment`, `HeaderType`, `ImmichSliverAppBar`, `toDto`.
++5. Run analyze + tests.
+ 
+ ## Building in the cloud (GitHub Actions)
+ `.github/workflows/fork-android-build.yml` builds a release-mode, debug-signed APK and runs `flutter analyze` + `flutter test test/fork`
+diff --git a/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart b/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
+index 28fbec9..37deb77 100644
+--- a/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
++++ b/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
+@@ -26,18 +26,47 @@ class TimelineViewSortedQueries {
+   const TimelineViewSortedQueries(this._db);
+ 
+   /// Main timeline (own + partner assets and not-yet-backed-up device assets).
+-  TimelineQuery main(List<String> userIds, TimelineSortField sort) => (
+-    bucketSource: () => _watchMainBuckets(userIds, sort),
+-    assetSource: (offset, count) => _loadMainAssets(userIds, sort, offset: offset, count: count),
+-    origin: TimelineOrigin.main,
+-  );
++  TimelineQuery main(List<String> userIds, TimelineSortField sort) {
++    final order = _AssetOrder(
++      load: () => userIds.isEmpty
++          ? Future.value(const <_AssetKey>[])
++          : _loadKeys(SortedTimelineSql.mainAssetOrder(userIds, sort), {
++              _db.remoteAssetEntity,
++              _db.localAssetEntity,
++              _db.stackEntity,
++              _db.localAlbumAssetEntity,
++              _db.localAlbumEntity,
++            }),
++    );
++    return (
++      bucketSource: () => _watchMainBuckets(userIds, sort).map(order.invalidateOn),
++      assetSource: (offset, count) => order.page(offset, count, _hydrate),
++      origin: TimelineOrigin.main,
++    );
++  }
+ 
+   /// A remote album, ordered ascending or descending according to the album's own order setting.
+-  TimelineQuery remoteAlbum(String albumId, TimelineSortField sort) => (
+-    bucketSource: () => _watchAlbumBuckets(albumId, sort),
+-    assetSource: (offset, count) => _loadAlbumAssets(albumId, sort, offset: offset, count: count),
+-    origin: TimelineOrigin.remoteAlbum,
+-  );
++  TimelineQuery remoteAlbum(String albumId, TimelineSortField sort) {
++    final order = _AssetOrder(
++      load: () async {
++        final album = await (_db.remoteAlbumEntity.select()..where((row) => row.id.equals(albumId))).getSingleOrNull();
++        if (album == null) {
++          return const <_AssetKey>[];
++        }
++        final statement = SortedTimelineSql.albumAssetOrder(
++          albumId,
++          sort,
++          ascending: album.order == AlbumAssetOrder.asc,
++        );
++        return _loadKeys(statement, {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity});
++      },
++    );
++    return (
++      bucketSource: () => _watchAlbumBuckets(albumId, sort).map(order.invalidateOn),
++      assetSource: (offset, count) => order.page(offset, count, _hydrate),
++      origin: TimelineOrigin.remoteAlbum,
++    );
++  }
+ 
+   Stream<List<Bucket>> _watchMainBuckets(List<String> userIds, TimelineSortField sort) {
+     if (userIds.isEmpty) {
+@@ -60,19 +89,6 @@ class TimelineViewSortedQueries {
+         .map(_toBuckets);
+   }
+ 
+-  Future<List<BaseAsset>> _loadMainAssets(
+-    List<String> userIds,
+-    TimelineSortField sort, {
+-    required int offset,
+-    required int count,
+-  }) {
+-    if (userIds.isEmpty) {
+-      return Future.value(const <BaseAsset>[]);
+-    }
+-    final statement = SortedTimelineSql.mainAssetKeys(userIds, sort, offset: offset, count: count);
+-    return _loadAssets(statement);
+-  }
+-
+   Stream<List<Bucket>> _watchAlbumBuckets(String albumId, TimelineSortField sort) {
+     // Re-evaluated whenever the album row changes, so toggling the album's asc/desc order refreshes the timeline.
+     return (_db.remoteAlbumEntity.select()..where((row) => row.id.equals(albumId))).watch().switchMap<List<Bucket>>((
+@@ -94,26 +110,6 @@ class TimelineViewSortedQueries {
+     });
+   }
+ 
+-  Future<List<BaseAsset>> _loadAlbumAssets(
+-    String albumId,
+-    TimelineSortField sort, {
+-    required int offset,
+-    required int count,
+-  }) async {
+-    final album = await (_db.remoteAlbumEntity.select()..where((row) => row.id.equals(albumId))).getSingleOrNull();
+-    if (album == null) {
+-      return const <BaseAsset>[];
+-    }
+-    final statement = SortedTimelineSql.albumAssetKeys(
+-      albumId,
+-      sort,
+-      ascending: album.order == AlbumAssetOrder.asc,
+-      offset: offset,
+-      count: count,
+-    );
+-    return _loadAssets(statement);
+-  }
+-
+   List<Bucket> _toBuckets(List<QueryRow> rows) {
+     return [
+       for (final row in rows)
+@@ -121,25 +117,18 @@ class TimelineViewSortedQueries {
+     ];
+   }
+ 
+-  Future<List<BaseAsset>> _loadAssets(SqlStatement statement) {
+-    return _db.transaction(() async {
+-      final keyRows = await _db
+-          .customSelect(
+-            statement.sql,
+-            variables: statement.variables,
+-            readsFrom: {_db.remoteAssetEntity, _db.localAssetEntity, _db.remoteAlbumAssetEntity},
+-          )
+-          .get();
+-
+-      final keys = [
+-        for (final row in keyRows)
+-          (
+-            isRemote: row.read<String>('kind') == 'r',
+-            id: row.read<String>('id'),
+-            localId: row.readNullable<String>('local_id'),
+-          ),
+-      ];
++  Future<List<_AssetKey>> _loadKeys(SqlStatement statement, Set<ResultSetImplementation> readsFrom) async {
++    final rows = await _db.customSelect(statement.sql, variables: statement.variables, readsFrom: readsFrom).get();
++    return [for (final row in rows) (isRemote: row.read<String>('kind') == 'r', id: row.read<String>('id'))];
++  }
+ 
++  /// Loads the full assets for one page of keys, in the page's order. Runs in one transaction so every lookup sees
++  /// the same data.
++  Future<List<BaseAsset>> _hydrate(List<_AssetKey> keys) {
++    if (keys.isEmpty) {
++      return Future.value(const <BaseAsset>[]);
++    }
++    return _db.transaction(() async {
+       final remoteIds = [
+         for (final key in keys)
+           if (key.isRemote) key.id,
+@@ -157,6 +146,20 @@ class TimelineViewSortedQueries {
+         }
+       }
+ 
++      // Link server assets to the device copy with the same checksum (what upstream's SQL does per row), but only for
++      // the assets of this page.
++      final deviceIdByChecksum = <String, String>{};
++      final checksums = {for (final row in remoteRows.values) row.checksum};
++      if (checksums.isNotEmpty) {
++        final rows = await (_db.select(_db.localAssetEntity)..where((row) => row.checksum.isIn(checksums))).get();
++        for (final row in rows) {
++          final checksum = row.checksum;
++          if (checksum != null) {
++            deviceIdByChecksum.putIfAbsent(checksum, () => row.id);
++          }
++        }
++      }
++
+       final localRows = <String, LocalAssetEntityData>{};
+       if (localIds.isNotEmpty) {
+         final rows = await (_db.select(_db.localAssetEntity)..where((row) => row.id.isIn(localIds))).get();
+@@ -170,7 +173,7 @@ class TimelineViewSortedQueries {
+         if (key.isRemote) {
+           final row = remoteRows[key.id];
+           if (row != null) {
+-            assets.add(row.toDto(localId: key.localId));
++            assets.add(row.toDto(localId: deviceIdByChecksum[row.checksum]));
+           }
+         } else {
+           final row = localRows[key.id];
+@@ -183,3 +186,39 @@ class TimelineViewSortedQueries {
+     });
+   }
+ }
++
++typedef _AssetKey = ({bool isRemote, String id});
++
++/// The ordered list of asset keys for one query, loaded once and reused for every page.
++///
++/// It is dropped whenever the bucket stream emits (the bucket query watches the same tables, so that is exactly when
++/// the data changed); the next page request then reloads it. Concurrent page requests share one in-flight load.
++class _AssetOrder {
++  final Future<List<_AssetKey>> Function() load;
++  Future<List<_AssetKey>>? _keys;
++
++  _AssetOrder({required this.load});
++
++  /// Pass-through for the bucket stream that marks the cached order as stale.
++  List<Bucket> invalidateOn(List<Bucket> buckets) {
++    _keys = null;
++    return buckets;
++  }
++
++  Future<List<BaseAsset>> page(int offset, int count, Future<List<BaseAsset>> Function(List<_AssetKey>) hydrate) async {
++    final pending = _keys ??= load();
++    final List<_AssetKey> keys;
++    try {
++      keys = await pending;
++    } catch (_) {
++      if (identical(_keys, pending)) {
++        _keys = null; // do not cache a failure
++      }
++      rethrow;
++    }
++    if (offset >= keys.length) {
++      return const <BaseAsset>[];
++    }
++    return hydrate(keys.sublist(offset, (offset + count).clamp(0, keys.length)));
++  }
++}
+diff --git a/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart b/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
+index 0dbb70d..0506b4f 100644
+--- a/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
++++ b/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
+@@ -18,7 +18,7 @@ class SqlStatement {
+ /// default sort keeps using upstream's query untouched.
+ ///
+ /// ## Contract with the timeline
+-/// For a given sort, the bucket query and the asset query MUST agree: assets are ordered by `(day DESC, timestamp DESC,
++/// For a given sort, the bucket query and the asset-order query MUST agree: assets are ordered by `(day DESC, timestamp DESC,
+ /// id DESC)` where `day` is the very same expression the bucket query groups by. That keeps every bucket's assets
+ /// contiguous, which is what lets the UI pair "rows of N assets" with headers by running offset.
+ ///
+@@ -108,27 +108,21 @@ ORDER BY sort_day DESC''';
+     return SqlStatement(sql, variables);
+   }
+ 
+-  /// One page of asset keys (`kind` = 'r' remote / 'l' device-only, `id`, `local_id`) for the main timeline.
+-  static SqlStatement mainAssetKeys(
+-    List<String> userIds,
+-    TimelineSortField sort, {
+-    required int offset,
+-    required int count,
+-  }) {
++  /// Every asset key (`kind` = 'r' remote / 'l' device-only, `id`) of the main timeline in display order.
++  ///
++  /// Returned whole (ids only, so it is small) and cached by the caller; pages are then slices of that list. This
++  /// avoids re-sorting the entire library for every page request, which a LIMIT/OFFSET query would do.
++  static SqlStatement mainAssetOrder(List<String> userIds, TimelineSortField sort) {
+     final variables = <Variable>[];
+     final remoteFilter = _remoteMainFilter(userIds, variables);
+     final localFilter = _localMainFilter(userIds, variables);
+-    variables
+-      ..add(Variable.withInt(count))
+-      ..add(Variable.withInt(offset));
+     final sql =
+         '''
+-SELECT kind, id, local_id
++SELECT kind, id
+ FROM (
+   SELECT
+     'r' AS kind,
+     rae.id AS id,
+-    (SELECT lae2.id FROM local_asset_entity lae2 WHERE lae2.checksum = rae.checksum LIMIT 1) AS local_id,
+     ${_day(_remoteTimestamp(sort))} AS sort_day,
+     ${_order(_remoteTimestamp(sort))} AS sort_ts
+   FROM remote_asset_entity rae
+@@ -138,14 +132,12 @@ FROM (
+   SELECT
+     'l' AS kind,
+     lae.id AS id,
+-    NULL AS local_id,
+     ${_day(_localTimestamp(sort))} AS sort_day,
+     ${_order(_localTimestamp(sort))} AS sort_ts
+   FROM local_asset_entity lae
+   WHERE $localFilter
+ )
+-ORDER BY sort_day DESC, sort_ts DESC, id DESC
+-LIMIT ? OFFSET ?''';
++ORDER BY sort_day DESC, sort_ts DESC, id DESC''';
+     return SqlStatement(sql, variables);
+   }
+ 
+@@ -163,26 +155,16 @@ ORDER BY bucket_date $direction''';
+     return SqlStatement(sql, [Variable.withString(albumId)]);
+   }
+ 
+-  /// One page of asset keys for a remote album, in the same order as [albumBuckets].
+-  static SqlStatement albumAssetKeys(
+-    String albumId,
+-    TimelineSortField sort, {
+-    required bool ascending,
+-    required int offset,
+-    required int count,
+-  }) {
++  /// Every asset key of a remote album in the same order as [albumBuckets] (see [mainAssetOrder] for why it is whole).
++  static SqlStatement albumAssetOrder(String albumId, TimelineSortField sort, {required bool ascending}) {
+     final direction = ascending ? 'ASC' : 'DESC';
+     final sql =
+         '''
+-SELECT
+-  'r' AS kind,
+-  rae.id AS id,
+-  (SELECT lae.id FROM local_asset_entity lae WHERE lae.checksum = rae.checksum LIMIT 1) AS local_id
++SELECT 'r' AS kind, rae.id AS id
+ FROM remote_asset_entity rae
+ INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
+ WHERE rae.deleted_at IS NULL AND raa.album_id = ?
+-ORDER BY ${_day(_remoteTimestamp(sort))} $direction, ${_order(_remoteTimestamp(sort))} $direction, rae.id $direction
+-LIMIT ? OFFSET ?''';
+-    return SqlStatement(sql, [Variable.withString(albumId), Variable.withInt(count), Variable.withInt(offset)]);
++ORDER BY ${_day(_remoteTimestamp(sort))} $direction, ${_order(_remoteTimestamp(sort))} $direction, rae.id $direction''';
++    return SqlStatement(sql, [Variable.withString(albumId)]);
+   }
+ }
+diff --git a/mobile/lib/fork/timeline_view/logic/header_labels.dart b/mobile/lib/fork/timeline_view/logic/header_labels.dart
+index 4dad210..e7f5638 100644
+--- a/mobile/lib/fork/timeline_view/logic/header_labels.dart
++++ b/mobile/lib/fork/timeline_view/logic/header_labels.dart
+@@ -5,6 +5,20 @@ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart
+ 
+ const String _rangeSeparator = ' – ';
+ 
++// Building a DateFormat parses its pattern and loads locale data, which is too slow to repeat for every header that
++// scrolls into view. There are only a handful of (pattern, locale) combinations, so each is created once.
++final Map<(String, String), DateFormat> _formats = {};
++
++DateFormat _cached(String skeleton, String locale, DateFormat Function(String locale) create) =>
++    _formats.putIfAbsent((skeleton, locale), () => create(locale));
++
++// Named constructors on purpose: they build *localized* skeletons ("MMMd" -> "Nov 22" / "22 nov."), unlike the
++// plain DateFormat('...') constructor which treats its argument as a literal pattern.
++DateFormat _yearMonth(String locale) => _cached('yMMMM', locale, DateFormat.yMMMM);
++DateFormat _yearOnly(String locale) => _cached('y', locale, DateFormat.y);
++DateFormat _monthDay(String locale) => _cached('MMMd', locale, DateFormat.MMMd);
++DateFormat _yearMonthDay(String locale) => _cached('yMMMd', locale, DateFormat.yMMMd);
++
+ /// Text of the section header for [bucket], or `null` when upstream's own day formatting should be used
+ /// ([TimelineGrouping.day] sections and [TimelineGrouping.none], which has no header at all).
+ ///
+@@ -13,8 +27,8 @@ String? groupedHeaderLabel(GroupedTimeBucket bucket, {String? locale}) {
+   final resolvedLocale = locale ?? resolvedDateTimeLocale();
+   return switch (bucket.grouping) {
+     TimelineGrouping.week => _formatRange(bucket.rangeStart, bucket.rangeEnd, resolvedLocale),
+-    TimelineGrouping.month => DateFormat.yMMMM(resolvedLocale).format(bucket.rangeStart),
+-    TimelineGrouping.year => DateFormat.y(resolvedLocale).format(bucket.rangeStart),
++    TimelineGrouping.month => _yearMonth(resolvedLocale).format(bucket.rangeStart),
++    TimelineGrouping.year => _yearOnly(resolvedLocale).format(bucket.rangeStart),
+     TimelineGrouping.day || TimelineGrouping.none => null,
+   };
+ }
+@@ -25,11 +39,11 @@ String? groupedScrubberLabel(GroupedTimeBucket bucket, {String? locale}) {
+   if (bucket.grouping != TimelineGrouping.year) {
+     return null;
+   }
+-  return DateFormat.y(locale ?? resolvedDateTimeLocale()).format(bucket.rangeStart);
++  return _yearOnly(locale ?? resolvedDateTimeLocale()).format(bucket.rangeStart);
+ }
+ 
+ /// "Nov 22 – Nov 28, 2026" within one year, "Dec 27, 2026 – Jan 2, 2027" across a year boundary.
+ String _formatRange(DateTime start, DateTime end, String locale) {
+-  final startFormat = start.year == end.year ? DateFormat.MMMd(locale) : DateFormat.yMMMd(locale);
+-  return '${startFormat.format(start)}$_rangeSeparator${DateFormat.yMMMd(locale).format(end)}';
++  final startFormat = start.year == end.year ? _monthDay(locale) : _yearMonthDay(locale);
++  return '${startFormat.format(start)}$_rangeSeparator${_yearMonthDay(locale).format(end)}';
+ }
+diff --git a/mobile/lib/presentation/widgets/timeline/timeline.state.dart b/mobile/lib/presentation/widgets/timeline/timeline.state.dart
+index 6727464..7e02dc4 100644
+--- a/mobile/lib/presentation/widgets/timeline/timeline.state.dart
++++ b/mobile/lib/presentation/widgets/timeline/timeline.state.dart
+@@ -7,7 +7,6 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
+ import 'package:immich_mobile/presentation/widgets/timeline/constants.dart';
+ import 'package:immich_mobile/presentation/widgets/timeline/fixed/segment_builder.dart';
+ import 'package:immich_mobile/presentation/widgets/timeline/segment.model.dart';
+-import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
+ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
+ 
+ part 'timeline.state.freezed.dart';
+@@ -75,7 +74,8 @@ final timelineSegmentProvider = StreamProvider.autoDispose<List<Segment>>((ref)
+   final availableTileWidth = maxWidth - (spacing * (columnCount - 1));
+   final tileExtent = math.max(0, availableTileWidth) / columnCount;
+ 
+-  final groupBy = groupByArg ?? ref.watch(appConfigProvider.select((config) => config.timeline.groupAssetsBy));
++  // FORK(timeline-view): the saved "group assets by" setting was removed and is ignored; default is day.
++  final groupBy = groupByArg ?? GroupAssetsBy.day;
+ 
+   final timelineService = ref.watch(timelineServiceProvider);
+   yield* timelineService.watchBuckets().map((buckets) {
+@@ -84,7 +84,7 @@ final timelineSegmentProvider = StreamProvider.autoDispose<List<Segment>>((ref)
+       tileHeight: tileExtent,
+       columnCount: columnCount,
+       spacing: spacing,
+-      groupBy: groupBy!,
++      groupBy: groupBy,
+     ).generate();
+   });
+ }, dependencies: [timelineServiceProvider, timelineArgsProvider]);
+diff --git a/mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart b/mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart
+index 1de8ba6..5a16d40 100644
+--- a/mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart
++++ b/mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart
+@@ -6,7 +6,6 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/generated/translations.g.dart';
+ import 'package:immich_mobile/providers/app_settings.provider.dart';
+ import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
+-import 'package:immich_mobile/widgets/settings/asset_list_settings/asset_list_group_settings.dart';
+ import 'package:immich_mobile/widgets/settings/asset_list_settings/asset_list_layout_settings.dart';
+ import 'package:immich_ui/immich_ui.dart';
+ 
+@@ -39,7 +38,8 @@ class AssetListSettings extends HookConsumerWidget {
+         },
+       ),
+       const LayoutSettings(),
+-      const GroupSettings(),
++      // FORK(timeline-view): the "Group assets by" setting (GroupSettings) was removed; grouping is chosen with the
++      // buttons on each photo screen instead. See fork/FORK_CHANGES.md.
+     ];
+ 
+     return SettingsSubPageScaffold(settings: assetListSetting, showDivider: true);
+diff --git a/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart b/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart
+index 91f9b3b..4a9ccbd 100644
+--- a/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart
++++ b/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart
+@@ -12,9 +12,9 @@ void main() {
+     for (final sort in sorts) {
+       final statements = [
+         SortedTimelineSql.mainBuckets(users, sort),
+-        SortedTimelineSql.mainAssetKeys(users, sort, offset: 10, count: 20),
++        SortedTimelineSql.mainAssetOrder(users, sort),
+         SortedTimelineSql.albumBuckets('album', sort, ascending: true),
+-        SortedTimelineSql.albumAssetKeys('album', sort, ascending: false, offset: 0, count: 5),
++        SortedTimelineSql.albumAssetOrder('album', sort, ascending: false),
+       ];
+       for (final statement in statements) {
+         expect(statement.variables, hasLength(placeholders(statement.sql)), reason: '$sort\n${statement.sql}');
+@@ -27,17 +27,18 @@ void main() {
+     expect(statement.variables, hasLength(users.length * 2));
+   });
+ 
+-  test('limit and offset are the last two variables of a page query', () {
+-    final statement = SortedTimelineSql.mainAssetKeys(users, TimelineSortField.added, offset: 40, count: 10);
+-    final values = statement.variables.map((v) => v.value).toList();
+-    expect(values.sublist(values.length - 2), [10, 40]);
+-    expect(statement.sql.trimRight(), endsWith('LIMIT ? OFFSET ?'));
++  test('the asset order is returned whole (paging happens in memory on the cached key list)', () {
++    final sql = SortedTimelineSql.mainAssetOrder(users, TimelineSortField.added).sql;
++    expect(sql, isNot(contains('LIMIT')));
++    expect(sql, isNot(contains('OFFSET')));
++    // Only ids are selected: no per-row correlated lookups for assets that are never shown.
++    expect(sql, isNot(contains('local_id')));
+   });
+ 
+   test('bucket and asset queries group and order by the same day expression', () {
+     for (final sort in sorts) {
+       final buckets = SortedTimelineSql.mainBuckets(users, sort).sql;
+-      final assets = SortedTimelineSql.mainAssetKeys(users, sort, offset: 0, count: 1).sql;
++      final assets = SortedTimelineSql.mainAssetOrder(users, sort).sql;
+       // The first day expression in each statement is the remote-asset one; lazy match copes with nested parentheses.
+       final dayExpression = RegExp(r"COALESCE\(date\(.*?, 'localtime'\), '1970-01-01'\)");
+       expect(dayExpression.stringMatch(buckets), isNotNull);
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 590dc9d863e585c43a17bac4ce45fffa37a1b30f Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Wed, 25 Nov 2026 19:44:10 -0500
-Subject: [PATCH 01/14] fork(timeline-view): add self-contained timeline view
+Subject: [PATCH 01/16] fork(timeline-view): add self-contained timeline view
  module
 
 Adds mobile/lib/fork/timeline_view/ with everything for the new grouping and

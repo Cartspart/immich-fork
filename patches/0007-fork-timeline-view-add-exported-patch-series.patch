@@ -1,7 +1,7 @@
 From a2a6e4fa8669296d4e1080e0d19ae953f3668a4c Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Thu, 26 Nov 2026 02:28:46 -0500
-Subject: [PATCH 07/14] fork(timeline-view): add exported patch series
+Subject: [PATCH 07/16] fork(timeline-view): add exported patch series
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---
