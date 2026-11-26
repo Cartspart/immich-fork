@@ -1,7 +1,7 @@
 From 2585d0e6df0e48f4285dc02a14ac1807dac91fb7 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Thu, 26 Nov 2026 03:46:04 -0500
-Subject: [PATCH 10/10] fork: free runner disk space before the Android build
+Subject: [PATCH 10/12] fork: free runner disk space before the Android build
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---
