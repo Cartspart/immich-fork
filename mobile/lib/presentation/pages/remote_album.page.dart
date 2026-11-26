@@ -8,6 +8,9 @@ import 'package:immich_mobile/domain/models/album/album.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/server_capability.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_prefs.provider.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_services.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/album/pending_uploads_banner.widget.dart';
 import 'package:immich_mobile/presentation/widgets/bottom_sheet/remote_album_bottom_sheet.widget.dart';
@@ -196,7 +199,7 @@ class _RemoteAlbumPageState extends ConsumerState<RemoteAlbumPage> {
     return ProviderScope(
       overrides: [
         timelineServiceProvider.overrideWith((ref) {
-          final timelineService = ref.watch(timelineFactoryProvider).remoteAlbum(albumId: _album.id);
+          final timelineService = createTimelineViewAlbumService(ref, _album.id); // FORK(timeline-view)
           ref.onDispose(timelineService.dispose);
           return timelineService;
         }),
@@ -204,6 +207,7 @@ class _RemoteAlbumPageState extends ConsumerState<RemoteAlbumPage> {
       ],
       child: Timeline(
         topSliverWidget: PendingUploadsBanner(albumId: _album.id),
+        snapToMonth: ref.watch(timelineViewSnapToMonthProvider(TimelineViewSurface.album)), // FORK(timeline-view)
         appBar: FutureBuilder<bool>(
           future: ref
               .watch(remoteAlbumServiceProvider)
