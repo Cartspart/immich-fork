@@ -1,7 +1,7 @@
 From 7120702a4a35e200690211e3722fa116eca76ba5 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Wed, 25 Nov 2026 19:44:47 -0500
-Subject: [PATCH 2/8] fork(timeline-view): hook section headers and drop the
+Subject: [PATCH 02/10] fork(timeline-view): hook section headers and drop the
  month separator
 
 Upstream files touched (marked FORK(timeline-view)):
