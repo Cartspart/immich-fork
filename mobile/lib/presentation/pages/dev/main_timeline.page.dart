@@ -1,6 +1,9 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_prefs.provider.dart'; // FORK(timeline-view)
+import 'package:immich_mobile/fork/timeline_view/widgets/timeline_view_buttons.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/presentation/widgets/feature_message/feature_message_dialog.widget.dart';
 import 'package:immich_mobile/presentation/widgets/memory/memory_lane.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
@@ -44,6 +47,8 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
       topSliverWidget: const SliverToBoxAdapter(child: MemoryLane()),
       topSliverWidgetHeight: hasMemories ? 200 : 0,
       showStorageIndicator: true,
+      appBar: timelineViewMainAppBar(), // FORK(timeline-view): adds the group/sort buttons
+      snapToMonth: ref.watch(timelineViewSnapToMonthProvider(TimelineViewSurface.main)), // FORK(timeline-view)
     );
   }
 }
