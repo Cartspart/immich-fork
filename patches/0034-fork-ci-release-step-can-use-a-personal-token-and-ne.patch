@@ -1,0 +1,32 @@
+From ccc1e530495889ea1fff01a9ada7e64c2d144c2e Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Mon, 30 Nov 2026 16:53:05 -0500
+Subject: [PATCH] fork(ci): release step can use a personal token and never
+ fails the build
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .github/workflows/fork-android-build.yml | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/.github/workflows/fork-android-build.yml b/.github/workflows/fork-android-build.yml
+index c4d6cf7..77b1d1a 100644
+--- a/.github/workflows/fork-android-build.yml
++++ b/.github/workflows/fork-android-build.yml
+@@ -144,8 +144,12 @@ jobs:
+       # tap the .apk. (Tag = run number, so every build is kept; delete old ones whenever you like.)
+       - name: Publish release
+         if: github.event_name == 'push'
++        # A failed release must not hide a good build: the APK is also attached to the run as an artifact.
++        continue-on-error: true
+         env:
+-          GH_TOKEN: ${{ github.token }}
++          # Optional personal access token (secret RELEASE_TOKEN, Contents: read+write on this repo). Used when the
++          # built-in token is refused (HTTP 403) for creating releases.
++          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+         run: |
+           cp mobile/build/app/outputs/flutter-apk/app-release.apk immich-fork-arm64.apk
+           gh release create "fork-build-${{ github.run_number }}" immich-fork-arm64.apk \
+-- 
+2.43.0
+
