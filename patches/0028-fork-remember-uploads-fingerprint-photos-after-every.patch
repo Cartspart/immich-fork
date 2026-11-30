@@ -1,7 +1,7 @@
 From 789d0e42d4f4a6b44a7d88987a0eae76920d38ad Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Mon, 30 Nov 2026 04:31:04 -0500
-Subject: [PATCH 28/28] fork(remember-uploads): fingerprint photos after every
+Subject: [PATCH 28/30] fork(remember-uploads): fingerprint photos after every
  upload incl. share sheet, using the server checksum
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

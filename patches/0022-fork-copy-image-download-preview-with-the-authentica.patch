@@ -1,7 +1,7 @@
 From 7df7b74bd829a86c9562e9eef3f9951c4d55db0e Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Sun, 29 Nov 2026 23:51:24 -0500
-Subject: [PATCH 22/28] fork(copy-image): download preview with the
+Subject: [PATCH 22/30] fork(copy-image): download preview with the
  authenticated app client; show failure reason
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

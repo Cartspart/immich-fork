@@ -1,7 +1,7 @@
 From 11ce8c2b1bb263734acf31f9d569d4f30fe1fc39 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Mon, 30 Nov 2026 00:17:05 -0500
-Subject: [PATCH 24/28] fork: sign CI builds with a fixed key from repository
+Subject: [PATCH 24/30] fork: sign CI builds with a fixed key from repository
  secrets so updates keep app data
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

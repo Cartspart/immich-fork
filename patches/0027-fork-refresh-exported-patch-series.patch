@@ -1,7 +1,7 @@
 From aaf7c7fbcd9a103f1fc1b8905070f5e08ace6335 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Mon, 30 Nov 2026 04:25:51 -0500
-Subject: [PATCH 27/28] fork: refresh exported patch series
+Subject: [PATCH 27/30] fork: refresh exported patch series
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---

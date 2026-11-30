@@ -1,7 +1,7 @@
 From 7993ae612cac60429e2991df5c9e2467b76216f9 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Sun, 29 Nov 2026 22:35:10 -0500
-Subject: [PATCH 20/28] fork: fix invalid part imports and lint hints in fork
+Subject: [PATCH 20/30] fork: fix invalid part imports and lint hints in fork
  code and tests
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

@@ -1,7 +1,7 @@
 From 5526b8a9a3414b169480f93d6ef51b5fe12856b7 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Wed, 25 Nov 2026 19:45:39 -0500
-Subject: [PATCH 04/28] fork(timeline-view): add group/sort controls to the
+Subject: [PATCH 04/30] fork(timeline-view): add group/sort controls to the
  main photos tab
 
 Upstream files touched (marked FORK(timeline-view)):
