@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/storage.repository.dart';
-import 'package:immich_mobile/services/api.service.dart';
 import 'package:immich_mobile/utils/image_url_builder.dart';
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart';
@@ -47,17 +47,23 @@ class CopyImageService {
     };
   }
 
-  /// Returns true when the image is on the clipboard.
-  Future<bool> copy(BaseAsset asset) async {
+  /// Puts the image on the clipboard. Returns `null` on success, otherwise a short human-readable reason.
+  Future<String?> copy(BaseAsset asset) async {
     try {
       final file = await _prepareFile(asset);
       if (file == null) {
-        return false;
+        return 'no image file available';
       }
-      return await _channel.invokeMethod<bool>('copyImage', {'path': file.path}) ?? false;
+      final copied = await _channel.invokeMethod<bool>('copyImage', {'path': file.path}) ?? false;
+      return copied ? null : 'the system rejected it';
+    } on _CopyFailure catch (failure) {
+      return failure.reason;
+    } on PlatformException catch (error, stack) {
+      _log.warning('Clipboard channel failed', error, stack);
+      return 'clipboard error (${error.code}: ${error.message})';
     } catch (error, stack) {
       _log.warning('Failed to copy image to clipboard', error, stack);
-      return false;
+      return error.toString();
     }
   }
 
@@ -98,28 +104,26 @@ class CopyImageService {
   }
 
   Future<File?> _downloadPreview(BaseAsset asset, String remoteId) async {
-    final client = HttpClient();
-    try {
-      final url = getThumbnailUrlForRemoteId(remoteId, type: AssetMediaSize.preview, edited: asset.isEdited);
-      final request = await client.getUrl(Uri.parse(url));
-      ApiService.getRequestHeaders().forEach(request.headers.set);
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok) {
-        _log.warning('Preview download failed with status ${response.statusCode}');
-        await response.drain<void>();
-        return null;
-      }
-
-      final dir = await _freshCacheDir();
-      final extension = extensionForContentType(response.headers.contentType?.mimeType);
-      final file = File(p.join(dir.path, 'image$extension'));
-      await response.pipe(file.openWrite());
-      return file;
-    } catch (error, stack) {
-      _log.warning('Failed to download preview for clipboard', error, stack);
-      return null;
-    } finally {
-      client.close();
+    final url = getThumbnailUrlForRemoteId(remoteId, type: AssetMediaSize.preview, edited: asset.isEdited);
+    // The app's own HTTP client: it carries the login session, custom headers and certificate settings. A plain
+    // dart:io request would be rejected as unauthenticated.
+    final response = await NetworkRepository.client.get(Uri.parse(url));
+    if (response.statusCode != 200) {
+      _log.warning('Preview download failed with status ${response.statusCode}');
+      throw _CopyFailure('server answered ${response.statusCode}');
     }
+
+    final dir = await _freshCacheDir();
+    final extension = extensionForContentType(response.headers['content-type']);
+    final file = File(p.join(dir.path, 'image$extension'));
+    await file.writeAsBytes(response.bodyBytes, flush: true);
+    return file;
   }
+}
+
+/// A failure with a reason that is safe to show to the user.
+class _CopyFailure implements Exception {
+  final String reason;
+
+  const _CopyFailure(this.reason);
 }

@@ -38,11 +38,11 @@ class CopyImageAction extends AssetActionBuilder {
 
   Future<void> _copy(WidgetRef ref, BaseAsset asset) async {
     final toast = ref.read(toastServiceProvider);
-    final copied = await CopyImageService(ref.read(storageRepositoryProvider)).copy(asset);
-    if (copied) {
+    final failure = await CopyImageService(ref.read(storageRepositoryProvider)).copy(asset);
+    if (failure == null) {
       await toast.success(_copied);
     } else {
-      await toast.error(_failed);
+      await toast.error('$_failed: $failure');
     }
   }
 }

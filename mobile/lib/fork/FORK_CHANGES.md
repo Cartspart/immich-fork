@@ -88,6 +88,9 @@ value is **ignored** (it can no longer change what the fork shows, even if an ol
 - Hooks: `utils/action_button.utils.dart` (enum value `copyToClipboard` directly before `download`, `shouldShow`,
   `buildButton`, 2 imports), `AndroidManifest.xml` (`<provider>` with authority `${applicationId}.fork.copy_image`),
   `res/xml/fork_copy_image_paths.xml` (new), `MainActivity.kt` (2 lines; the file uses CRLF line endings, keep them).
+- Server downloads use the app's authenticated `NetworkRepository.client` (a plain `dart:io` request is rejected: the login
+  lives in the native client, and `ApiService.getRequestHeaders()` only holds custom headers). Failures show the reason in
+  the toast ("Could not copy the image: <reason>").
 - The paste target must accept images (messaging apps, notes, editors); some apps only accept images via their own
   attach button.
 
