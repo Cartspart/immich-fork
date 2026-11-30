@@ -214,6 +214,11 @@ class AssetService {
     } finally {
       // the upload went through even when the stack call did not, so this version is the new base
       await _localRepository.updatePreviousChecksum(localId, uploadedChecksum);
+      // FORK(remember-uploads): a device photo uploaded without ever being hashed (it is outside the albums selected
+      // for backup) now remembers the server's checksum, so it shows as backed up. See fork/FORK_CHANGES.md.
+      if (checksum == null) {
+        await _localRepository.updateHashes({localId: uploadedChecksum});
+      }
     }
   }
 }

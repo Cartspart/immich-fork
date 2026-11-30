@@ -126,6 +126,7 @@ void main() {
 
     setUp(() {
       when(() => mocks.localAsset.repo.updatePreviousChecksum(any(), any())).thenAnswer((_) async {});
+      when(() => mocks.localAsset.repo.updateHashes(any())).thenAnswer((_) async {}); // FORK(remember-uploads)
     });
 
     test('stacks over the previous version, then records the uploaded checksum', () async {
@@ -177,6 +178,25 @@ void main() {
 
       verify(() => apiRepository.stack(['remote', 'previous'])).called(1);
       verify(() => mocks.localAsset.repo.updatePreviousChecksum('local', 'srv')).called(1);
+    });
+
+    // FORK(remember-uploads)
+    test('stores the server checksum on a device photo that was never hashed', () async {
+      when(() => mocks.localAsset.repo.getPreviousRemoteId('local')).thenAnswer((_) async => null);
+      when(() => apiRepository.getChecksum('remote')).thenAnswer((_) async => 'srv');
+
+      await sut.stackEditedUpload('local', 'remote', null);
+
+      verify(() => mocks.localAsset.repo.updateHashes({'local': 'srv'})).called(1);
+    });
+
+    // FORK(remember-uploads)
+    test('leaves the checksum alone when the device photo was already hashed', () async {
+      when(() => mocks.localAsset.repo.getPreviousRemoteId('local')).thenAnswer((_) async => null);
+
+      await sut.stackEditedUpload('local', 'remote', 'sha');
+
+      verifyNever(() => mocks.localAsset.repo.updateHashes(any()));
     });
   });
 }

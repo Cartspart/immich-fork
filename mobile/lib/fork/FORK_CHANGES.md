@@ -94,22 +94,35 @@ value is **ignored** (it can no longer change what the fork shows, even if an ol
 - The paste target must accept images (messaging apps, notes, editors); some apps only accept images via their own
   attach button.
 
-## Feature: remember-uploads (manually uploaded photos show as backed up)
-**Problem:** upstream only hashes (checksums) photos in albums selected for automatic backup. A photo uploaded by hand
-from any other album never gets a checksum, so the local-album view cannot match it to its server copy and keeps
+## Feature: remember-uploads (uploaded photos show as backed up)
+**Problem:** upstream only hashes (checksums) photos in albums selected for automatic backup. A photo uploaded from any
+other album never gets a checksum, so the library's device-album view cannot match it to its server copy and keeps
 showing the crossed-out cloud, even after re-uploading (the server de-duplicates, but nothing is written back locally).
 
-**Fix:** right after a manual upload finishes, the fork hashes only the photos that were just uploaded and still have no
-checksum, using the same native hasher as upstream, and stores the result (`LocalAssetRepository.updateHashes`).
-No whole-library hashing, no extra cache beyond one checksum string per uploaded photo (kept in the existing database).
-Re-uploading an already uploaded photo also fixes it (the server answers "duplicate" and the hash is then stored).
-- Code: `lib/fork/remember_uploads/remember_uploads.dart`.
-- Hook: `presentation/actions/upload.action.dart` (`uploadAssets`): one import plus one `await rememberManualUploads(...)`
-  call after `uploadManual`.
-- Limits: only the foreground "Upload" action is covered (the one used from the library/viewer). Uploading from the share
-  sheet creates new device-less assets and is unaffected. Photos uploaded before this version stay unmatched until they
-  are uploaded once more. The app data (including checksums) is deleted when the app is uninstalled, which is why CI
-  builds use a fixed signing key (see "Building in the cloud").
+**Fix, for every upload that goes through `ForegroundUploadService` (Upload button, upload-then-add-to-album, auto backup):**
+upstream's `AssetService.stackEditedUpload` already fetches the server's checksum of an upload whose device photo had
+none; the fork additionally stores it on the device photo (`updateHashes`). No scan of the library, one short string per
+uploaded photo, no extra cache. Re-uploading an already uploaded photo also fixes it (the server answers "duplicate").
+
+**Share sheet:** a shared file has no link to a device photo, so `lib/fork/remember_uploads/share_upload_matcher.dart`
+hashes the (at most 20) device photos with the same file name and no checksum, and stores the checksum of the one whose
+hash equals the uploaded file's. Best effort: a renamed or re-encoded file matches nothing.
+
+| File | Change |
+|---|---|
+| `domain/services/asset.service.dart` | `stackEditedUpload`: `if (checksum == null) updateHashes({localId: uploadedChecksum})` in the `finally` |
+| `services/foreground_upload.service.dart` | optional named ctor param `forkShareMatcher` (existing calls still compile), provider passes it, `uploadShareIntent` calls it on success, 1 import |
+| `test/unit/services/asset_service_test.dart` | a stub for `updateHashes` plus two tests (marked FORK) |
+
+**Safe with the rest of backup (by construction):**
+- *Album later selected for backup:* the hasher only processes photos with no checksum, so it skips these; the stored
+  checksum equals the server's, so the backup candidate query (which excludes photos whose checksum exists on the
+  server for this user) will not upload them again.
+- *Photo deleted from the server:* the sync removes the server row; the device photo keeps its checksum, simply no longer
+  matches, and shows as not backed up again (and is re-uploaded if its album is selected), same as normal backup.
+- *Photo deleted from the device:* the device row is removed together with its checksum; the server copy is untouched.
+- *Photo edited on the device afterwards:* the new file has a different hash; it is treated as upstream treats any edit.
+- Checksums live in the app's database: they survive updates but not an uninstall (hence the fixed signing key).
 
 ### Behavior notes
 - Removing `HeaderType.monthAndDay` use is global: all timelines using `FixedSegmentBuilder` lose month separators.

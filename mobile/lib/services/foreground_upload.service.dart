@@ -11,6 +11,7 @@ import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/network_capability_extensions.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
+import 'package:immich_mobile/fork/remember_uploads/share_upload_matcher.dart'; // FORK(remember-uploads)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/backup.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
@@ -46,6 +47,7 @@ final foregroundUploadServiceProvider = Provider((ref) {
     ref.watch(connectivityApiProvider),
     ref.watch(assetMediaRepositoryProvider),
     ref.watch(assetServiceProvider),
+    forkShareMatcher: ShareUploadMatcher(ref.watch(driftProvider), ref.watch(nativeSyncApiProvider)), // FORK(remember-uploads)
   );
 });
 
@@ -61,9 +63,11 @@ class ForegroundUploadService {
     this._backupRepository,
     this._connectivityApi,
     this._assetMediaRepository,
-    this._assetService,
-  );
+    this._assetService, {
+    ShareUploadMatcher? forkShareMatcher, // FORK(remember-uploads)
+  }) : _forkShareMatcher = forkShareMatcher; // FORK(remember-uploads)
 
+  final ShareUploadMatcher? _forkShareMatcher; // FORK(remember-uploads)
   final UploadRepository _uploadRepository;
   final StorageRepository _storageRepository;
   final BackupRepository _backupRepository;
@@ -180,6 +184,7 @@ class ForegroundUploadService {
         );
 
         if (result.isSuccess) {
+          await _forkShareMatcher?.rememberSharedFile(file); // FORK(remember-uploads)
           onSuccess?.call(fileId, result.remoteAssetId!);
         } else if (!result.isCancelled && result.errorMessage != null) {
           _logger.warning("Error(${result.statusCode}) uploading $fileId", result.error ?? result.errorMessage);
