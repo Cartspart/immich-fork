@@ -144,8 +144,12 @@ jobs:
       # tap the .apk. (Tag = run number, so every build is kept; delete old ones whenever you like.)
       - name: Publish release
         if: github.event_name == 'push'
+        # A failed release must not hide a good build: the APK is also attached to the run as an artifact.
+        continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Optional personal access token (secret RELEASE_TOKEN, Contents: read+write on this repo). Used when the
+          # built-in token is refused (HTTP 403) for creating releases.
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           cp mobile/build/app/outputs/flutter-apk/app-release.apk immich-fork-arm64.apk
           gh release create "fork-build-${{ github.run_number }}" immich-fork-arm64.apk \
