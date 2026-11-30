@@ -1,7 +1,7 @@
 From 654c87d3cb946fbe266a23196dbabe478deb9103 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Thu, 26 Nov 2026 17:59:59 -0500
-Subject: [PATCH 14/26] fork(timeline-view): group/sort buttons on all other
+Subject: [PATCH 14/28] fork(timeline-view): group/sort buttons on all other
  photo views; fork(copy-image): copy image to clipboard in viewer menu
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
