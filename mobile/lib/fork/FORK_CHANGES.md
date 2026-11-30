@@ -120,4 +120,11 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
 `.github/workflows/fork-android-build.yml` builds a release-mode, debug-signed APK and runs `flutter analyze` + `flutter test test/fork`
 on GitHub's Linux runners (needs no secrets). Create a **private** repo, push the fork branch, then
 Actions -> "Fork - Android build" -> Run workflow. Download the APK from the run's Artifacts
-(`immich-fork-release-apk`). Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.
+(`immich-fork-release-apk`).
+
+**Signing (important):** add two repository secrets (Settings -> Secrets and variables -> Actions): `FORK_KEYSTORE_BASE64`
+(base64 of a PKCS12 keystore with alias `fork`) and `FORK_KEYSTORE_PASSWORD` (store and key password). The workflow writes
+`mobile/android/key.jks`, which upstream's `app/build.gradle` already prefers for release builds. Keep the keystore safe:
+losing it means every installed copy must be uninstalled (wiping app data) before a build signed with a new key can be
+installed. Without the secrets each run is signed with a different throwaway key and cannot update the previous build.
+Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.

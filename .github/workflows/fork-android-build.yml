@@ -47,6 +47,29 @@ jobs:
         with:
           packages: ''
 
+      # A FIXED signing key makes every build installable over the previous one (keeping your login and local data).
+      # Without it Gradle falls back to a throwaway debug key that is different on every GitHub run, so Android
+      # refuses the update and you would have to uninstall first (which wipes the app's data).
+      # Add the secrets FORK_KEYSTORE_BASE64 and FORK_KEYSTORE_PASSWORD (see mobile/lib/fork/FORK_CHANGES.md).
+      - name: Set up signing key
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FORK_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > mobile/android/key.jks
+            {
+              echo "ALIAS=fork"
+              echo "ANDROID_KEY_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "ANDROID_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "mode=fixed" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No signing secrets set: this APK uses a throwaway key and cannot update an earlier build."
+            echo "mode=throwaway" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install dependencies
         run: mise //mobile:install:ci
 
@@ -87,5 +110,6 @@ jobs:
             echo "### Fork build"
             echo "- analyze: ${{ steps.analyze.outcome }}"
             echo "- fork tests: ${{ steps.test.outcome }}"
+            echo "- signing key: ${{ steps.signing.outputs.mode }}"
             echo "- APK: uploaded as artifact \`immich-fork-release-apk\`"
           } >> "$GITHUB_STEP_SUMMARY"
