@@ -1,0 +1,146 @@
+From ab55b9db35b6f54222ea89131ac64d4d2d298f41 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Mon, 30 Nov 2026 04:25:50 -0500
+Subject: [PATCH 26/26] fork(remember-uploads): store checksums of manually
+ uploaded photos so they show as backed up
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/fork/FORK_CHANGES.md               | 17 ++++++++
+ .../remember_uploads/remember_uploads.dart    | 40 +++++++++++++++++++
+ .../presentation/actions/upload.action.dart   |  4 ++
+ .../remember_uploads_test.dart                | 25 ++++++++++++
+ 4 files changed, 86 insertions(+)
+ create mode 100644 mobile/lib/fork/remember_uploads/remember_uploads.dart
+ create mode 100644 mobile/test/fork/remember_uploads/remember_uploads_test.dart
+
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index e336f37..abf0354 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -94,6 +94,23 @@ value is **ignored** (it can no longer change what the fork shows, even if an ol
+ - The paste target must accept images (messaging apps, notes, editors); some apps only accept images via their own
+   attach button.
+ 
++## Feature: remember-uploads (manually uploaded photos show as backed up)
++**Problem:** upstream only hashes (checksums) photos in albums selected for automatic backup. A photo uploaded by hand
++from any other album never gets a checksum, so the local-album view cannot match it to its server copy and keeps
++showing the crossed-out cloud, even after re-uploading (the server de-duplicates, but nothing is written back locally).
++
++**Fix:** right after a manual upload finishes, the fork hashes only the photos that were just uploaded and still have no
++checksum, using the same native hasher as upstream, and stores the result (`LocalAssetRepository.updateHashes`).
++No whole-library hashing, no extra cache beyond one checksum string per uploaded photo (kept in the existing database).
++Re-uploading an already uploaded photo also fixes it (the server answers "duplicate" and the hash is then stored).
++- Code: `lib/fork/remember_uploads/remember_uploads.dart`.
++- Hook: `presentation/actions/upload.action.dart` (`uploadAssets`): one import plus one `await rememberManualUploads(...)`
++  call after `uploadManual`.
++- Limits: only the foreground "Upload" action is covered (the one used from the library/viewer). Uploading from the share
++  sheet creates new device-less assets and is unaffected. Photos uploaded before this version stay unmatched until they
++  are uploaded once more. The app data (including checksums) is deleted when the app is uninstalled, which is why CI
++  builds use a fixed signing key (see "Building in the cloud").
++
+ ### Behavior notes
+ - Removing `HeaderType.monthAndDay` use is global: all timelines using `FixedSegmentBuilder` lose month separators.
+ - UI strings are English constants in `widgets/timeline_view_buttons.dart` and `logic/header_labels.dart` (i18n JSON untouched).
+diff --git a/mobile/lib/fork/remember_uploads/remember_uploads.dart b/mobile/lib/fork/remember_uploads/remember_uploads.dart
+new file mode 100644
+index 0000000..be38dfb
+--- /dev/null
++++ b/mobile/lib/fork/remember_uploads/remember_uploads.dart
+@@ -0,0 +1,40 @@
++import 'package:hooks_riverpod/hooks_riverpod.dart';
++import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
++import 'package:immich_mobile/platform/native_sync_api.g.dart';
++import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
++import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
++import 'package:logging/logging.dart';
++
++final _log = Logger('RememberUploads');
++
++/// Ids of the uploaded device assets that still lack a checksum, i.e. the ones worth hashing.
++///
++/// Upstream only hashes photos in albums selected for automatic backup, so a photo uploaded by hand from any other
++/// album never gets a checksum and is therefore never recognised as backed up (it keeps showing the crossed-out
++/// cloud). Hashing just these few photos right after the upload fixes that without hashing the whole camera roll.
++List<String> uploadedIdsNeedingHash(Iterable<LocalAsset> assets, Set<String> uploadedIds) => [
++  for (final asset in assets)
++    if (asset.checksum == null && uploadedIds.contains(asset.id)) asset.id,
++];
++
++/// Remembers manually uploaded photos by storing their checksum, so the app shows them as backed up.
++///
++/// Best effort: any failure is logged and ignored, because the upload itself already succeeded.
++Future<void> rememberManualUploads(WidgetRef ref, Iterable<LocalAsset> assets, Set<String> uploadedIds) async {
++  final ids = uploadedIdsNeedingHash(assets, uploadedIds);
++  if (ids.isEmpty) {
++    return;
++  }
++
++  try {
++    final results = await ref.read(nativeSyncApiProvider).hashAssets(ids, allowNetworkAccess: true);
++    final hashes = <String, String>{
++      for (final result in results)
++        if (result.hash != null) result.assetId: result.hash!,
++    };
++    await ref.read(driftProvider).localAssetRepository.updateHashes(hashes);
++    _log.info('Remembered ${hashes.length}/${ids.length} manually uploaded assets');
++  } catch (error, stack) {
++    _log.warning('Could not remember manually uploaded assets', error, stack);
++  }
++}
+diff --git a/mobile/lib/presentation/actions/upload.action.dart b/mobile/lib/presentation/actions/upload.action.dart
+index e52659b..4b9d1e6 100644
+--- a/mobile/lib/presentation/actions/upload.action.dart
++++ b/mobile/lib/presentation/actions/upload.action.dart
+@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/constants/enums.dart';
+ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
++import 'package:immich_mobile/fork/remember_uploads/remember_uploads.dart'; // FORK(remember-uploads)
+ import 'package:immich_mobile/generated/translations.g.dart';
+ import 'package:immich_mobile/presentation/actions/action.dart';
+ import 'package:immich_mobile/providers/backup/asset_upload_progress.provider.dart';
+@@ -98,6 +99,9 @@ Future<void> uploadAssets(BuildContext context, WidgetRef ref, List<LocalAsset>
+     ref.read(manualUploadCancelTokenProvider.notifier).state = null;
+   }
+ 
++  // FORK(remember-uploads): store checksums of the photos just uploaded so they show as backed up
++  await rememberManualUploads(ref, assets, uploaded.difference(failed));
++
+   final uploadedCount = uploaded.difference(failed).length;
+   if (!cancelToken.isCompleted && (uploadedCount != assets.length || failed.isNotEmpty)) {
+     toastService.error(errorMessage);
+diff --git a/mobile/test/fork/remember_uploads/remember_uploads_test.dart b/mobile/test/fork/remember_uploads/remember_uploads_test.dart
+new file mode 100644
+index 0000000..059dd41
+--- /dev/null
++++ b/mobile/test/fork/remember_uploads/remember_uploads_test.dart
+@@ -0,0 +1,25 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
++import 'package:immich_mobile/fork/remember_uploads/remember_uploads.dart';
++
++LocalAsset asset(String id, {String? checksum}) => LocalAsset(
++  id: id,
++  name: id,
++  checksum: checksum,
++  type: AssetType.image,
++  createdAt: DateTime(2026),
++  updatedAt: DateTime(2026),
++  playbackStyle: AssetPlaybackStyle.image,
++  isEdited: false,
++);
++
++void main() {
++  test('only uploaded assets without a checksum are hashed', () {
++    final assets = [asset('a'), asset('b', checksum: 'x'), asset('c'), asset('d')];
++    expect(uploadedIdsNeedingHash(assets, {'a', 'b', 'c'}), ['a', 'c']);
++  });
++
++  test('nothing uploaded means nothing to hash', () {
++    expect(uploadedIdsNeedingHash([asset('a')], {}), isEmpty);
++  });
++}
+-- 
+2.43.0
+

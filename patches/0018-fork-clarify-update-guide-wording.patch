@@ -1,7 +1,7 @@
 From 5dc1003e633b0ed175a79eae8f1da68aa164cd92 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Thu, 26 Nov 2026 18:57:54 -0500
-Subject: [PATCH 18/24] fork: clarify update guide wording
+Subject: [PATCH 18/26] fork: clarify update guide wording
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ---

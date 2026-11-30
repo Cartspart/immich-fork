@@ -1,7 +1,7 @@
 From 8587b1bf858d92cbe7206c81717c518930da1564 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Thu, 26 Nov 2026 03:18:13 -0500
-Subject: [PATCH 08/24] fork: add GitHub Actions workflow to build a debug APK
+Subject: [PATCH 08/26] fork: add GitHub Actions workflow to build a debug APK
  and run fork checks
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
