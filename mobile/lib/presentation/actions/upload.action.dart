@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/fork/remember_uploads/remember_uploads.dart'; // FORK(remember-uploads)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
 import 'package:immich_mobile/providers/backup/asset_upload_progress.provider.dart';
@@ -97,6 +98,9 @@ Future<void> uploadAssets(BuildContext context, WidgetRef ref, List<LocalAsset> 
   } finally {
     ref.read(manualUploadCancelTokenProvider.notifier).state = null;
   }
+
+  // FORK(remember-uploads): store checksums of the photos just uploaded so they show as backed up
+  await rememberManualUploads(ref, assets, uploaded.difference(failed));
 
   final uploadedCount = uploaded.difference(failed).length;
   if (!cancelToken.isCompleted && (uploadedCount != assets.length || failed.isNotEmpty)) {

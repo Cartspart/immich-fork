@@ -94,6 +94,23 @@ value is **ignored** (it can no longer change what the fork shows, even if an ol
 - The paste target must accept images (messaging apps, notes, editors); some apps only accept images via their own
   attach button.
 
+## Feature: remember-uploads (manually uploaded photos show as backed up)
+**Problem:** upstream only hashes (checksums) photos in albums selected for automatic backup. A photo uploaded by hand
+from any other album never gets a checksum, so the local-album view cannot match it to its server copy and keeps
+showing the crossed-out cloud, even after re-uploading (the server de-duplicates, but nothing is written back locally).
+
+**Fix:** right after a manual upload finishes, the fork hashes only the photos that were just uploaded and still have no
+checksum, using the same native hasher as upstream, and stores the result (`LocalAssetRepository.updateHashes`).
+No whole-library hashing, no extra cache beyond one checksum string per uploaded photo (kept in the existing database).
+Re-uploading an already uploaded photo also fixes it (the server answers "duplicate" and the hash is then stored).
+- Code: `lib/fork/remember_uploads/remember_uploads.dart`.
+- Hook: `presentation/actions/upload.action.dart` (`uploadAssets`): one import plus one `await rememberManualUploads(...)`
+  call after `uploadManual`.
+- Limits: only the foreground "Upload" action is covered (the one used from the library/viewer). Uploading from the share
+  sheet creates new device-less assets and is unaffected. Photos uploaded before this version stay unmatched until they
+  are uploaded once more. The app data (including checksums) is deleted when the app is uninstalled, which is why CI
+  builds use a fixed signing key (see "Building in the cloud").
+
 ### Behavior notes
 - Removing `HeaderType.monthAndDay` use is global: all timelines using `FixedSegmentBuilder` lose month separators.
 - UI strings are English constants in `widgets/timeline_view_buttons.dart` and `logic/header_labels.dart` (i18n JSON untouched).
