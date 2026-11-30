@@ -191,3 +191,7 @@ Actions -> "Fork - Android build" -> Run workflow. Download the APK from the run
 losing it means every installed copy must be uninstalled (wiping app data) before a build signed with a new key can be
 installed. Without the secrets each run is signed with a different throwaway key and cannot update the previous build.
 Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.
+
+**Speed / delivery (workflow):** builds arm64 only, caches Gradle/pub/Rust, and skips analyze + tests on pushes (tick
+`run_checks` when starting the workflow by hand to run them). Every push to a `fork/**` branch publishes the APK as a
+pre-release (`Fork build #N`) on the repo's Releases page, so it can be downloaded straight on the phone.
