@@ -50,6 +50,9 @@ enum TimelineViewSurface {
 
   /// The "select photos to add to an album" picker.
   picker,
+
+  /// The virtual "Recents" album of the "On this device" screen (appended: names are persisted, never reorder).
+  recents,
 }
 
 /// Grouping + sort choice for a single screen.

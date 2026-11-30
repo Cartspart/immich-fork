@@ -137,6 +137,39 @@ Run: `cd mobile && flutter test test/fork`
 **Nothing has been compiled or run** (no Flutter SDK in the authoring environment). Symbols and SQL were verified by
 reading upstream source. Before release run: `flutter pub get && dart run build_runner build && flutter analyze && flutter test && flutter build apk`.
 
+## Feature: device-albums ("On this device" screen)
+
+### What the user sees
+- Library tab -> "On this device" now lists, in this order: a virtual **Recents** album (every photo on the phone in one
+  grid, for picking something to upload without knowing its folder), then **Synced** albums (backup selection =
+  selected, cloud icon in the thumbnail corner), then **Not synced** albums (crossed-out cloud icon).
+- Within each section albums are sorted by size (most photos first) by default. A sort button at the top right offers:
+  Name (A-Z / Z-A), Size (largest / smallest first), Updated (newest / oldest first). The choice is remembered.
+- Recents is never sorted, never backed up, and has the same group/sort buttons as other photo grids (surface `recents`).
+  Upload, share, delete and add-to-album work from it like in any device album.
+- The platform's own "Recent" album (Android) is hidden from the list, because Recents replaces it. Empty albums stay hidden
+  (as upstream).
+- There is **no "date created" sort**: the app stores no creation date for device albums, only a last-updated time.
+
+### How it works
+- `fork/device_albums/logic/device_album_organizer.dart`: pure function that splits and sorts the albums (unit tested).
+- `fork/device_albums/data/recents_timeline_query.dart`: a `TimelineQuery` over all local assets (same shape as upstream's
+  `TimelineRepository.localAlbum`, without the album filter; day buckets are counted in Dart from one timestamp column).
+  The virtual album is the id `fork.recents`; it reuses `LocalTimelinePage` / `LocalTimelineRoute`, so no new route or codegen.
+- Sort choice: one JSON row in the `settings` table, key `fork.device_albums.sort` (no migration).
+- `TimelineViewSurface.recents` was appended to the enum (names are persisted; never reorder or rename).
+
+### Upstream hook points
+| File | Change |
+|---|---|
+| `presentation/pages/local_album.page.dart` | body uses `DeviceAlbumsSliverList()`; upstream `_AlbumList` kept but unused |
+| `widgets/common/local_album_sliver_app_bar.dart` | `actions: [DeviceAlbumSortButton()]` + import |
+| `presentation/pages/local_timeline.page.dart` | picks the Recents query / surface when the album id is `fork.recents` |
+| `fork/timeline_view/model/timeline_view_models.dart` | enum value `recents` |
+
+### Tests
+`test/fork/device_albums/device_album_organizer_test.dart`.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

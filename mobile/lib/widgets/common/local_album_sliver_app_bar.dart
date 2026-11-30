@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/fork/device_albums/widgets/device_album_sort_button.dart'; // FORK(device-albums)
 import 'package:immich_mobile/generated/translations.g.dart';
 
 class LocalAlbumsSliverAppBar extends StatelessWidget {
@@ -16,6 +17,7 @@ class LocalAlbumsSliverAppBar extends StatelessWidget {
       automaticallyImplyLeading: true,
       centerTitle: true,
       title: Text(context.t.on_this_device),
+      actions: const [DeviceAlbumSortButton()], // FORK(device-albums)
     );
   }
 }

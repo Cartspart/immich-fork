@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/theme_extensions.dart';
+import 'package:immich_mobile/fork/device_albums/widgets/device_albums_list.dart'; // FORK(device-albums)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/pages/common/large_leading_tile.dart';
 import 'package:immich_mobile/presentation/widgets/images/local_album_thumbnail.widget.dart';
@@ -16,10 +17,13 @@ class LocalAlbumsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: CustomScrollView(slivers: [LocalAlbumsSliverAppBar(), _AlbumList()]));
+    // FORK(device-albums): DeviceAlbumsSliverList replaces upstream's _AlbumList()
+    return const Scaffold(body: CustomScrollView(slivers: [LocalAlbumsSliverAppBar(), DeviceAlbumsSliverList()]));
   }
 }
 
+// FORK(device-albums): no longer used (replaced by DeviceAlbumsSliverList); kept so upstream updates still merge cleanly.
+// ignore: unused_element
 class _AlbumList extends ConsumerWidget {
   const _AlbumList();
 
