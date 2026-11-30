@@ -44,6 +44,8 @@ jobs:
 
       - name: Setup Mise (Flutter, Java, Rust, openapi-generator, ...)
         uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        env:
+          MISE_DISABLE_TOOLS: restic
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           working_directory: ./mobile
