@@ -1,7 +1,7 @@
 From 64386becbf874f61592606c931d0f64aeb006703 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Wed, 25 Nov 2026 19:45:14 -0500
-Subject: [PATCH 03/18] fork(timeline-view): hook scrubber labels and
+Subject: [PATCH 03/20] fork(timeline-view): hook scrubber labels and
  scroll-to-date
 
 Upstream files touched (marked FORK(timeline-view)):
