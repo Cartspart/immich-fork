@@ -142,8 +142,9 @@ jobs:
       # tap the .apk. (Tag = run number, so every build is kept; delete old ones whenever you like.)
       - name: Publish release
         if: github.event_name == 'push'
+        continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           cp mobile/build/app/outputs/flutter-apk/app-release.apk immich-fork-arm64.apk
           gh release create "fork-build-${{ github.run_number }}" immich-fork-arm64.apk \
