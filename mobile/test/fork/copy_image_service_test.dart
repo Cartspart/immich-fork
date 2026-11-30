@@ -21,7 +21,7 @@ void main() {
   });
 
   test('the viewer menu lists "copy image" directly above "download"', () {
-    final order = ActionButtonBuilder.defaultViewerKebabMenuOrder;
+    const order = ActionButtonBuilder.defaultViewerKebabMenuOrder;
     expect(order.indexOf(ActionButtonType.copyToClipboard) + 1, order.indexOf(ActionButtonType.download));
   });
 }

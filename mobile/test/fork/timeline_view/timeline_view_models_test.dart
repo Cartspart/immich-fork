@@ -30,7 +30,7 @@ void main() {
     expect(TimelineViewPrefsState.fromJson(null), TimelineViewPrefsState.defaults);
     expect(TimelineViewPrefsState.fromJson('nope'), TimelineViewPrefsState.defaults);
     expect(
-      TimelineViewPrefsState.fromJson({
+      TimelineViewPrefsState.fromJson(const {
         'main': {'grouping': 'fortnight', 'sort': 42},
         'album': 7,
       }),
@@ -46,7 +46,7 @@ void main() {
   });
 
   test('version 1 json (only main and album) still loads', () {
-    final restored = TimelineViewPrefsState.fromJson({
+    final restored = TimelineViewPrefsState.fromJson(const {
       'version': 1,
       'main': {'grouping': 'month', 'sort': 'added'},
       'album': {'grouping': 'week', 'sort': 'taken'},
