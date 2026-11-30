@@ -1,7 +1,7 @@
 From 5b910c28a8abde157a7a11d2913ec18ef9a050b3 Mon Sep 17 00:00:00 2001
 From: "Immich Fork (Claude)" <fork@localhost>
 Date: Wed, 25 Nov 2026 19:46:12 -0500
-Subject: [PATCH 05/20] fork(timeline-view): add group/sort controls to the
+Subject: [PATCH 05/22] fork(timeline-view): add group/sort controls to the
  album view
 
 Upstream files touched (marked FORK(timeline-view)):
