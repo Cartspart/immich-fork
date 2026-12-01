@@ -211,4 +211,4 @@ Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi
 
 **Speed / delivery (workflow):** builds arm64 only, caches Gradle/pub/Rust, and skips analyze + tests on pushes (tick
 `run_checks` when starting the workflow by hand to run them). Every push to a `fork/**` branch publishes the APK as a
-pre-release (`Fork build #N`) on the repo's Releases page, so it can be downloaded straight on the phone.
+pre-release (tag `v<upstream version>-fork.<run>`, e.g. `v3.4.2-fork.7`) on the repo's Releases page. The same string is the app's version name and the version code is upstream's plus the run number, so each build installs as an update and Obtainium can compare versions, so it can be downloaded straight on the phone.
