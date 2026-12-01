@@ -56,6 +56,29 @@ void main() {
     expect(restored.forSurface(TimelineViewSurface.picker), TimelineViewPrefs.defaults);
   });
 
+  test('device screens only offer date taken; the photos tab and cloud albums offer file size', () {
+    expect(TimelineViewSurface.localAlbum.allowedSorts, {TimelineSortField.taken});
+    expect(TimelineViewSurface.recents.allowedSorts, {TimelineSortField.taken});
+    expect(TimelineViewSurface.main.allowedSorts, contains(TimelineSortField.size));
+    expect(TimelineViewSurface.album.allowedSorts, contains(TimelineSortField.size));
+    expect(TimelineViewSurface.favorite.allowedSorts, isNot(contains(TimelineSortField.size)));
+  });
+
+  test('a saved sort the screen does not offer reads as date taken', () {
+    final state = TimelineViewPrefsState.fromJson(const {
+      'localAlbum': {'grouping': 'month', 'sort': 'added'},
+    });
+    expect(state.forSurface(TimelineViewSurface.localAlbum).sort, TimelineSortField.taken);
+    expect(state.forSurface(TimelineViewSurface.localAlbum).grouping, TimelineGrouping.month);
+  });
+
+  test('sorting by size is one ungrouped grid with no month snapping', () {
+    const prefs = TimelineViewPrefs(grouping: TimelineGrouping.month, sort: TimelineSortField.size);
+    expect(prefs.effectiveGrouping, TimelineGrouping.none);
+    expect(prefs.snapsToMonth, isFalse);
+    expect(prefs.copyWith(sort: TimelineSortField.taken).effectiveGrouping, TimelineGrouping.month);
+  });
+
   test('only the no-grouping view disables scrubber month snapping', () {
     for (final grouping in TimelineGrouping.values) {
       expect(TimelineViewPrefs(grouping: grouping).snapsToMonth, grouping != TimelineGrouping.none);

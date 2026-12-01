@@ -32,6 +32,8 @@ class SqlStatement {
 ///   for device-only assets the device's modified time).
 /// * [TimelineSortField.added]: `uploaded_at` (the server's `createdAt`, i.e. when the asset was added to Immich).
 ///   Device-only assets have not been added yet, so they fall back to their own created date.
+/// * [TimelineSortField.size]: the server's `file_size` (largest first, unknown sizes last). There are no dated
+///   sections in this order, so the whole result is one bucket and the asset order ignores the day entirely.
 class SortedTimelineSql {
   const SortedTimelineSql._();
 
@@ -39,14 +41,30 @@ class SortedTimelineSql {
   static String _remoteTimestamp(TimelineSortField sort) => switch (sort) {
     TimelineSortField.modified => 'rae.updated_at',
     TimelineSortField.added => 'COALESCE(rae.uploaded_at, rae.created_at)',
+    TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
     TimelineSortField.taken => throw ArgumentError('The default sort uses the upstream query, not SortedTimelineSql'),
   };
 
   static String _localTimestamp(TimelineSortField sort) => switch (sort) {
     TimelineSortField.modified => 'lae.updated_at',
     TimelineSortField.added => 'lae.created_at',
+    TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
     TimelineSortField.taken => throw ArgumentError('The default sort uses the upstream query, not SortedTimelineSql'),
   };
+
+  static bool _isSize(TimelineSortField sort) => sort == TimelineSortField.size;
+
+  // Size order has no days: every asset shares one constant "day" (a single bucket) and is ordered by size alone.
+  static const String _sizeDay = "'1970-01-01'";
+  static const String _remoteSizeOrder = 'COALESCE(ex.file_size, -1)';
+  static const String _localSizeOrder = '-1'; // device-only photos have no known size: last
+  static const String _sizeJoin = 'LEFT JOIN remote_exif_entity ex ON ex.asset_id = rae.id';
+
+  static String _remoteDay(TimelineSortField sort) => _isSize(sort) ? _sizeDay : _day(_remoteTimestamp(sort));
+  static String _localDay(TimelineSortField sort) => _isSize(sort) ? _sizeDay : _day(_localTimestamp(sort));
+  static String _remoteOrder(TimelineSortField sort) =>
+      _isSize(sort) ? _remoteSizeOrder : _order(_remoteTimestamp(sort));
+  static String _localOrder(TimelineSortField sort) => _isSize(sort) ? _localSizeOrder : _order(_localTimestamp(sort));
 
   // Local calendar day as YYYY-MM-DD. The COALESCE keeps a malformed timestamp from producing a NULL bucket.
   static String _day(String timestamp) => "COALESCE(date($timestamp, 'localtime'), '1970-01-01')";
@@ -94,12 +112,12 @@ AND lae.group_date IS NOT NULL''';
         '''
 SELECT COUNT(*) AS asset_count, sort_day AS bucket_date
 FROM (
-  SELECT ${_day(_remoteTimestamp(sort))} AS sort_day
+  SELECT ${_remoteDay(sort)} AS sort_day
   FROM remote_asset_entity rae
   LEFT JOIN stack_entity se ON rae.stack_id = se.id
   WHERE $remoteFilter
   UNION ALL
-  SELECT ${_day(_localTimestamp(sort))} AS sort_day
+  SELECT ${_localDay(sort)} AS sort_day
   FROM local_asset_entity lae
   WHERE $localFilter
 )
@@ -123,17 +141,18 @@ FROM (
   SELECT
     'r' AS kind,
     rae.id AS id,
-    ${_day(_remoteTimestamp(sort))} AS sort_day,
-    ${_order(_remoteTimestamp(sort))} AS sort_ts
+    ${_remoteDay(sort)} AS sort_day,
+    ${_remoteOrder(sort)} AS sort_ts
   FROM remote_asset_entity rae
+  ${_isSize(sort) ? _sizeJoin : ''}
   LEFT JOIN stack_entity se ON rae.stack_id = se.id
   WHERE $remoteFilter
   UNION ALL
   SELECT
     'l' AS kind,
     lae.id AS id,
-    ${_day(_localTimestamp(sort))} AS sort_day,
-    ${_order(_localTimestamp(sort))} AS sort_ts
+    ${_localDay(sort)} AS sort_day,
+    ${_localOrder(sort)} AS sort_ts
   FROM local_asset_entity lae
   WHERE $localFilter
 )
@@ -146,7 +165,7 @@ ORDER BY sort_day DESC, sort_ts DESC, id DESC''';
     final direction = ascending ? 'ASC' : 'DESC';
     final sql =
         '''
-SELECT COUNT(*) AS asset_count, ${_day(_remoteTimestamp(sort))} AS bucket_date
+SELECT COUNT(*) AS asset_count, ${_remoteDay(sort)} AS bucket_date
 FROM remote_asset_entity rae
 INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
 WHERE rae.deleted_at IS NULL AND raa.album_id = ?
@@ -157,14 +176,16 @@ ORDER BY bucket_date $direction''';
 
   /// Every asset key of a remote album in the same order as [albumBuckets] (see [mainAssetOrder] for why it is whole).
   static SqlStatement albumAssetOrder(String albumId, TimelineSortField sort, {required bool ascending}) {
-    final direction = ascending ? 'ASC' : 'DESC';
+    // File size is always largest first, whatever the album's own date order is.
+    final direction = ascending && !_isSize(sort) ? 'ASC' : 'DESC';
     final sql =
         '''
 SELECT 'r' AS kind, rae.id AS id
 FROM remote_asset_entity rae
+${_isSize(sort) ? _sizeJoin : ''}
 INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
 WHERE rae.deleted_at IS NULL AND raa.album_id = ?
-ORDER BY ${_day(_remoteTimestamp(sort))} $direction, ${_order(_remoteTimestamp(sort))} $direction, rae.id $direction''';
+ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.id $direction''';
     return SqlStatement(sql, [Variable.withString(albumId)]);
   }
 }

@@ -36,6 +36,7 @@ class TimelineViewSortedQueries {
               _db.stackEntity,
               _db.localAlbumAssetEntity,
               _db.localAlbumEntity,
+              _db.remoteExifEntity, // file-size order reads it
             }),
     );
     return (
@@ -58,7 +59,7 @@ class TimelineViewSortedQueries {
           sort,
           ascending: album.order == AlbumAssetOrder.asc,
         );
-        return _loadKeys(statement, {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity});
+        return _loadKeys(statement, {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity, _db.remoteExifEntity});
       },
     );
     return (
@@ -83,6 +84,7 @@ class TimelineViewSortedQueries {
             _db.stackEntity,
             _db.localAlbumAssetEntity,
             _db.localAlbumEntity,
+            if (sort == TimelineSortField.size) _db.remoteExifEntity,
           },
         )
         .watch()
@@ -103,7 +105,11 @@ class TimelineViewSortedQueries {
           .customSelect(
             statement.sql,
             variables: statement.variables,
-            readsFrom: {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity},
+            readsFrom: {
+              _db.remoteAssetEntity,
+              _db.remoteAlbumAssetEntity,
+              if (sort == TimelineSortField.size) _db.remoteExifEntity,
+            },
           )
           .watch()
           .map(_toBuckets);

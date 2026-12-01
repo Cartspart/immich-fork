@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.drift.dart';
+import 'package:immich_mobile/data/db/main/table/remote/exif.drift.dart';
 import 'package:immich_mobile/domain/models/album/album.model.dart';
 import 'package:immich_mobile/domain/models/album/local_album.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
@@ -77,6 +78,29 @@ void main() {
         ('no-upload-date', '2025-09-09'),
         ('old-upload', '2025-01-01'),
       ]);
+    });
+
+    test('size sort is one bucket, largest first, unknown sizes last', () async {
+      Future<void> withSize(String id, int? bytes) async {
+        await addRemote(id, created: noon(2026, 1, 1));
+        if (bytes != null) {
+          await ctx.db.into(ctx.db.remoteExifEntity).insert(
+            RemoteExifEntityCompanion.insert(assetId: id, fileSize: Value(bytes)),
+          );
+        }
+      }
+
+      await withSize('small', 10);
+      await withSize('unknown', null);
+      await withSize('big', 5000);
+      await withSize('medium', 300);
+
+      final query = queries.main([userId], TimelineSortField.size);
+      final buckets = await query.bucketSource().first;
+      expect(buckets, hasLength(1));
+      expect(buckets.single.assetCount, 4);
+      final assets = await query.assetSource(0, 10);
+      expect(assets.map((a) => a.remoteId), ['big', 'medium', 'small', 'unknown']);
     });
 
     test('paging returns consecutive slices of the same order', () async {

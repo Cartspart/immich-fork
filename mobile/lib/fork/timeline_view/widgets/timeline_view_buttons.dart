@@ -19,6 +19,7 @@ const Map<TimelineSortField, String> _sortLabels = {
   TimelineSortField.taken: 'Date taken',
   TimelineSortField.modified: 'Date modified',
   TimelineSortField.added: 'Date added to Immich',
+  TimelineSortField.size: 'File size (largest first)',
 };
 
 /// App bar for the photos tab: upstream's default bar plus the two view buttons.
@@ -87,22 +88,28 @@ class TimelineViewButtons extends ConsumerWidget {
           icon: Icon(Icons.calendar_view_month_outlined, color: iconColor, shadows: iconShadows),
           onSelected: (grouping) => notifier.setGrouping(surface, grouping),
           itemBuilder: (context) => [
-            const PopupMenuItem<TimelineGrouping>(enabled: false, child: Text('Group by')),
+            PopupMenuItem<TimelineGrouping>(
+              enabled: false,
+              child: Text(prefs.sort == TimelineSortField.size ? 'Group by (off while sorting by size)' : 'Group by'),
+            ),
             for (final grouping in TimelineGrouping.values)
               CheckedPopupMenuItem<TimelineGrouping>(
+                enabled: prefs.sort != TimelineSortField.size,
                 value: grouping,
                 checked: grouping == prefs.grouping,
                 child: Text(_groupingLabels[grouping]!),
               ),
           ],
         ),
-        PopupMenuButton<TimelineSortField>(
+        // Screens with a single sort order (device albums, Recents) have nothing to choose, so no button.
+        if (surface.allowedSorts.length > 1)
+          PopupMenuButton<TimelineSortField>(
           tooltip: 'Sort photos',
           icon: Icon(Icons.sort_rounded, color: iconColor, shadows: iconShadows),
           onSelected: (sort) => notifier.setSort(surface, sort),
           itemBuilder: (context) => [
             const PopupMenuItem<TimelineSortField>(enabled: false, child: Text('Sort by')),
-            for (final sort in TimelineSortField.values)
+            for (final sort in TimelineSortField.values.where(surface.allowedSorts.contains))
               CheckedPopupMenuItem<TimelineSortField>(
                 value: sort,
                 checked: sort == prefs.sort,

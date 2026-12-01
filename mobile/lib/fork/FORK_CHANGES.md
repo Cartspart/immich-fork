@@ -170,6 +170,23 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
 ### Tests
 `test/fork/device_albums/device_album_organizer_test.dart`.
 
+## Follow-ups (round 4): sorting rules, file size, live cloud icons
+
+- **Device albums and Recents have no sort button** (date taken only). Reasons: device photos have no "added to Immich"
+  date, no file size is stored for them, and re-sorting 30,000 photos in memory would be slow. Grouping (day/week/...)
+  stays. A sort saved earlier for these screens is ignored (`TimelineViewSurface.allowedSorts` in
+  `timeline_view_models.dart`; `forSurface` applies it everywhere).
+- **New sort: File size (largest first)** on the Photos tab and cloud albums only. Answered by SQL
+  (`remote_exif_entity.file_size`, joined only for this sort), so no photos are loaded to sort. It is one ungrouped grid
+  (no date headers; the group menu is disabled meanwhile). Device-only photos (Photos tab) have no known size and come
+  last. Other server screens (favorites, archive, ...) offer the two date sorts only.
+- **Cloud icon updates after an upload** while a device album / Recents is open: `fork/timeline_view/data/local_sync_refresh.dart`
+  watches the count of device photos that match a server asset and re-emits the buckets when it changes, which makes the
+  timeline service reload its loaded assets. Applied in `createTimelineViewService` for the `localAlbum` origin, so
+  there is no extra upstream hook. If the server record only arrives after the next server sync, the icon updates then.
+- Tests: `sorted_timeline_sql_test`, `sorted_timeline_queries_test` (size), `timeline_view_models_test`,
+  `local_sync_refresh_test`.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

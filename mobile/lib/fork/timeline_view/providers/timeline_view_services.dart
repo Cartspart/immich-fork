@@ -2,6 +2,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/fork/timeline_view/data/in_memory_sorted_query.dart';
+import 'package:immich_mobile/fork/timeline_view/data/local_sync_refresh.dart';
 import 'package:immich_mobile/fork/timeline_view/data/sorted_timeline_queries.dart';
 import 'package:immich_mobile/fork/timeline_view/logic/bucket_regrouper.dart';
 import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart';
@@ -58,7 +59,9 @@ TimelineService createTimelineViewService(
     _ when sqlSorted != null => sqlSorted(TimelineViewSortedQueries(db), prefs.sort),
     _ => InMemorySortedQuery(upstream, prefs.sort).query,
   };
-  return TimelineService(_withGrouping(base, prefs.grouping));
+  // Device-photo screens: refresh the cloud icons when uploads finish (see local_sync_refresh.dart).
+  final live = base.origin == TimelineOrigin.localAlbum ? refreshOnBackupChanges(base, db) : base;
+  return TimelineService(_withGrouping(live, prefs.effectiveGrouping));
 }
 
 /// Same assets in the same order as [base]; only the bucket stream is regrouped.

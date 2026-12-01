@@ -58,6 +58,30 @@ void main() {
     expect(sql, contains('COALESCE(rae.uploaded_at, rae.created_at)'));
   });
 
+  group('file size sort', () {
+    const size = TimelineSortField.size;
+
+    test('binds the right number of variables and joins exif only for the asset order', () {
+      for (final statement in [
+        SortedTimelineSql.mainBuckets(users, size),
+        SortedTimelineSql.mainAssetOrder(users, size),
+        SortedTimelineSql.albumBuckets('a', size, ascending: true),
+        SortedTimelineSql.albumAssetOrder('a', size, ascending: true),
+      ]) {
+        expect(statement.variables, hasLength(placeholders(statement.sql)), reason: statement.sql);
+      }
+      expect(SortedTimelineSql.mainAssetOrder(users, size).sql, contains('remote_exif_entity'));
+      expect(SortedTimelineSql.mainBuckets(users, size).sql, isNot(contains('remote_exif_entity')));
+    });
+
+    test('is a single bucket and orders by size, largest first, even for an ascending album', () {
+      expect(SortedTimelineSql.mainBuckets(users, size).sql, contains("'1970-01-01' AS sort_day"));
+      final albumOrder = SortedTimelineSql.albumAssetOrder('a', size, ascending: true).sql;
+      expect(albumOrder, contains('COALESCE(ex.file_size, -1) DESC'));
+      expect(albumOrder, isNot(contains(' ASC')));
+    });
+  });
+
   test('the default sort is not served by this class', () {
     expect(() => SortedTimelineSql.mainBuckets(users, TimelineSortField.taken), throwsArgumentError);
   });

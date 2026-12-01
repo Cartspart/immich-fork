@@ -28,6 +28,10 @@ enum TimelineSortField {
 
   /// When the asset was added to Immich (server upload date).
   added,
+
+  /// File size, largest first (server assets only; device-only assets have no known size and come last). The grid is
+  /// not split into dated sections in this order (see [TimelineViewPrefs.effectiveGrouping]). Appended: names persist.
+  size,
 }
 
 /// Screens that carry their own, separately persisted, view settings.
@@ -55,6 +59,25 @@ enum TimelineViewSurface {
   recents,
 }
 
+extension TimelineViewSurfaceSorts on TimelineViewSurface {
+  /// The sort orders offered on this screen.
+  ///
+  /// * Device screens (device albums, Recents): date taken only. Their photos have no upload date, no stored file size,
+  ///   and re-sorting a whole 30,000-photo library in memory would be slow, so the sort button is hidden there.
+  /// * Photos tab and cloud albums: everything, including file size (answered by the database, no photos loaded).
+  /// * Other server screens: the date orders.
+  Set<TimelineSortField> get allowedSorts => switch (this) {
+    TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {TimelineSortField.taken},
+    TimelineViewSurface.main || TimelineViewSurface.album => const {
+      TimelineSortField.taken,
+      TimelineSortField.modified,
+      TimelineSortField.added,
+      TimelineSortField.size,
+    },
+    _ => const {TimelineSortField.taken, TimelineSortField.modified, TimelineSortField.added},
+  };
+}
+
 /// Grouping + sort choice for a single screen.
 @immutable
 class TimelineViewPrefs {
@@ -65,8 +88,11 @@ class TimelineViewPrefs {
 
   static const TimelineViewPrefs defaults = TimelineViewPrefs();
 
+  /// The grouping actually applied: sorting by file size has no dates to section by, so it is always one grid.
+  TimelineGrouping get effectiveGrouping => sort == TimelineSortField.size ? TimelineGrouping.none : grouping;
+
   /// The scrubber's "snap to month" jumps between month boundaries. With no sections there is nothing to snap to.
-  bool get snapsToMonth => grouping != TimelineGrouping.none;
+  bool get snapsToMonth => effectiveGrouping != TimelineGrouping.none;
 
   TimelineViewPrefs copyWith({TimelineGrouping? grouping, TimelineSortField? sort}) =>
       TimelineViewPrefs(grouping: grouping ?? this.grouping, sort: sort ?? this.sort);
@@ -107,7 +133,12 @@ class TimelineViewPrefsState {
 
   static const TimelineViewPrefsState defaults = TimelineViewPrefsState();
 
-  TimelineViewPrefs forSurface(TimelineViewSurface surface) => _bySurface[surface] ?? TimelineViewPrefs.defaults;
+  /// The saved choice for [surface], with a sort the screen does not offer (e.g. an old "date added" saved for a device
+  /// album) replaced by date taken.
+  TimelineViewPrefs forSurface(TimelineViewSurface surface) {
+    final saved = _bySurface[surface] ?? TimelineViewPrefs.defaults;
+    return surface.allowedSorts.contains(saved.sort) ? saved : saved.copyWith(sort: TimelineSortField.taken);
+  }
 
   TimelineViewPrefs get main => forSurface(TimelineViewSurface.main);
 
