@@ -1,0 +1,592 @@
+From 0e6d2dc75f256285090ede716abcb3024f20a828 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Tue, 1 Dec 2026 00:28:28 +0000
+Subject: [PATCH] fork: file-size sort, no sort on device screens, live cloud
+ icons after upload
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/fork/FORK_CHANGES.md               | 17 +++++
+ .../data/in_memory_sorted_query.dart          |  2 +
+ .../data/local_sync_refresh.dart              | 74 +++++++++++++++++++
+ .../data/sorted_timeline_queries.dart         | 10 ++-
+ .../data/sorted_timeline_sql.dart             | 39 +++++++---
+ .../model/timeline_view_models.dart           | 35 ++++++++-
+ .../providers/timeline_view_services.dart     |  5 +-
+ .../widgets/timeline_view_buttons.dart        | 13 +++-
+ .../local_sync_refresh_test.dart              | 39 ++++++++++
+ .../sorted_timeline_queries_test.dart         | 24 ++++++
+ .../sorted_timeline_sql_test.dart             | 24 ++++++
+ .../timeline_view_models_test.dart            | 23 ++++++
+ 12 files changed, 288 insertions(+), 17 deletions(-)
+ create mode 100644 mobile/lib/fork/timeline_view/data/local_sync_refresh.dart
+ create mode 100644 mobile/test/fork/timeline_view/local_sync_refresh_test.dart
+
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index a8af77f..b8d34c5 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -170,6 +170,23 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
+ ### Tests
+ `test/fork/device_albums/device_album_organizer_test.dart`.
+ 
++## Follow-ups (round 4): sorting rules, file size, live cloud icons
++
++- **Device albums and Recents have no sort button** (date taken only). Reasons: device photos have no "added to Immich"
++  date, no file size is stored for them, and re-sorting 30,000 photos in memory would be slow. Grouping (day/week/...)
++  stays. A sort saved earlier for these screens is ignored (`TimelineViewSurface.allowedSorts` in
++  `timeline_view_models.dart`; `forSurface` applies it everywhere).
++- **New sort: File size (largest first)** on the Photos tab and cloud albums only. Answered by SQL
++  (`remote_exif_entity.file_size`, joined only for this sort), so no photos are loaded to sort. It is one ungrouped grid
++  (no date headers; the group menu is disabled meanwhile). Device-only photos (Photos tab) have no known size and come
++  last. Other server screens (favorites, archive, ...) offer the two date sorts only.
++- **Cloud icon updates after an upload** while a device album / Recents is open: `fork/timeline_view/data/local_sync_refresh.dart`
++  watches the count of device photos that match a server asset and re-emits the buckets when it changes, which makes the
++  timeline service reload its loaded assets. Applied in `createTimelineViewService` for the `localAlbum` origin, so
++  there is no extra upstream hook. If the server record only arrives after the next server sync, the icon updates then.
++- Tests: `sorted_timeline_sql_test`, `sorted_timeline_queries_test` (size), `timeline_view_models_test`,
++  `local_sync_refresh_test`.
++
+ ## Updating to a new upstream version
+ 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
+ 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
+diff --git a/mobile/lib/fork/timeline_view/data/in_memory_sorted_query.dart b/mobile/lib/fork/timeline_view/data/in_memory_sorted_query.dart
+index d282239..5981026 100644
+--- a/mobile/lib/fork/timeline_view/data/in_memory_sorted_query.dart
++++ b/mobile/lib/fork/timeline_view/data/in_memory_sorted_query.dart
+@@ -30,6 +30,8 @@ class InMemorySortedQuery {
+     TimelineSortField.modified => asset.updatedAt,
+     // Only server assets have an upload date; device-only assets have not been added to Immich yet.
+     TimelineSortField.added => (asset is RemoteAsset ? asset.uploadedAt : null) ?? asset.createdAt,
++    // Not offered on the screens that sort in memory (see TimelineViewSurfaceSorts.allowedSorts).
++    TimelineSortField.size => asset.createdAt,
+   };
+ 
+   Stream<List<Bucket>> _buckets() => base.bucketSource().asyncMap((upstreamBuckets) async {
+diff --git a/mobile/lib/fork/timeline_view/data/local_sync_refresh.dart b/mobile/lib/fork/timeline_view/data/local_sync_refresh.dart
+new file mode 100644
+index 0000000..dd1d19c
+--- /dev/null
++++ b/mobile/lib/fork/timeline_view/data/local_sync_refresh.dart
+@@ -0,0 +1,74 @@
++import 'dart:async';
++
++import 'package:flutter/foundation.dart';
++import 'package:immich_mobile/data/db/main/database.dart';
++import 'package:immich_mobile/domain/models/timeline.model.dart';
++import 'package:immich_mobile/domain/services/timeline.service.dart';
++import 'package:stream_transform/stream_transform.dart';
++
++/// Makes a device-photo timeline notice that photos became backed up while it is open.
++///
++/// ## Problem
++/// A device photo's cloud icon comes from joining it to a server asset with the same checksum. Upstream's timeline only
++/// reloads its assets when the *bucket counts* change, and uploading a photo changes no counts, so the cloud icon stayed
++/// crossed out until the screen was closed and reopened.
++///
++/// ## Fix
++/// Watch how many device photos currently match a server asset. When that number changes (an upload finished and its
++/// checksum or server record arrived, or a photo was deleted on the server), re-emit the latest buckets. The timeline
++/// service reacts to every bucket emission by reloading its loaded assets in place, which re-runs the join.
++///
++/// Cost: one small indexed count query, debounced, so bulk syncs do not make it run continuously.
++TimelineQuery refreshOnBackupChanges(TimelineQuery base, Drift db) => (
++  assetSource: base.assetSource,
++  bucketSource: () => mergeRefreshSignal(base.bucketSource(), _watchBackedUpCount(db)),
++  origin: base.origin,
++);
++
++Stream<int> _watchBackedUpCount(Drift db) {
++  return db
++      .customSelect(
++        'SELECT COUNT(*) AS c FROM local_asset_entity l '
++        'INNER JOIN remote_asset_entity r ON r.checksum = l.checksum AND r.deleted_at IS NULL',
++        readsFrom: {db.localAssetEntity, db.remoteAssetEntity},
++      )
++      .watchSingle()
++      .map((row) => row.read<int>('c'))
++      .debounce(const Duration(milliseconds: 600), leading: true, trailing: true)
++      .distinct();
++}
++
++/// [buckets] as is, plus a repeat of its latest value whenever [signal] changes (the first value of [signal] is only
++/// the starting point and is ignored).
++@visibleForTesting
++Stream<List<Bucket>> mergeRefreshSignal(Stream<List<Bucket>> buckets, Stream<int> signal) {
++  late final StreamController<List<Bucket>> controller;
++  StreamSubscription<List<Bucket>>? bucketSubscription;
++  StreamSubscription<int>? signalSubscription;
++  List<Bucket>? latest;
++
++  controller = StreamController<List<Bucket>>(
++    onListen: () {
++      bucketSubscription = buckets.listen(
++        (value) {
++          latest = value;
++          controller.add(value);
++        },
++        onError: controller.addError,
++        onDone: controller.close,
++      );
++      signalSubscription = signal.skip(1).listen((_) {
++        final current = latest;
++        if (current != null) {
++          // A new list instance, so listeners that compare by identity treat it as a change.
++          controller.add(List<Bucket>.of(current));
++        }
++      }, onError: (_) {});
++    },
++    onCancel: () async {
++      await signalSubscription?.cancel();
++      await bucketSubscription?.cancel();
++    },
++  );
++  return controller.stream;
++}
+diff --git a/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart b/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
+index 37deb77..0074444 100644
+--- a/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
++++ b/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
+@@ -36,6 +36,7 @@ class TimelineViewSortedQueries {
+               _db.stackEntity,
+               _db.localAlbumAssetEntity,
+               _db.localAlbumEntity,
++              _db.remoteExifEntity, // file-size order reads it
+             }),
+     );
+     return (
+@@ -58,7 +59,7 @@ class TimelineViewSortedQueries {
+           sort,
+           ascending: album.order == AlbumAssetOrder.asc,
+         );
+-        return _loadKeys(statement, {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity});
++        return _loadKeys(statement, {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity, _db.remoteExifEntity});
+       },
+     );
+     return (
+@@ -83,6 +84,7 @@ class TimelineViewSortedQueries {
+             _db.stackEntity,
+             _db.localAlbumAssetEntity,
+             _db.localAlbumEntity,
++            if (sort == TimelineSortField.size) _db.remoteExifEntity,
+           },
+         )
+         .watch()
+@@ -103,7 +105,11 @@ class TimelineViewSortedQueries {
+           .customSelect(
+             statement.sql,
+             variables: statement.variables,
+-            readsFrom: {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity},
++            readsFrom: {
++              _db.remoteAssetEntity,
++              _db.remoteAlbumAssetEntity,
++              if (sort == TimelineSortField.size) _db.remoteExifEntity,
++            },
+           )
+           .watch()
+           .map(_toBuckets);
+diff --git a/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart b/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
+index 0506b4f..1665c5e 100644
+--- a/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
++++ b/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
+@@ -32,6 +32,8 @@ class SqlStatement {
+ ///   for device-only assets the device's modified time).
+ /// * [TimelineSortField.added]: `uploaded_at` (the server's `createdAt`, i.e. when the asset was added to Immich).
+ ///   Device-only assets have not been added yet, so they fall back to their own created date.
++/// * [TimelineSortField.size]: the server's `file_size` (largest first, unknown sizes last). There are no dated
++///   sections in this order, so the whole result is one bucket and the asset order ignores the day entirely.
+ class SortedTimelineSql {
+   const SortedTimelineSql._();
+ 
+@@ -39,15 +41,31 @@ class SortedTimelineSql {
+   static String _remoteTimestamp(TimelineSortField sort) => switch (sort) {
+     TimelineSortField.modified => 'rae.updated_at',
+     TimelineSortField.added => 'COALESCE(rae.uploaded_at, rae.created_at)',
++    TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
+     TimelineSortField.taken => throw ArgumentError('The default sort uses the upstream query, not SortedTimelineSql'),
+   };
+ 
+   static String _localTimestamp(TimelineSortField sort) => switch (sort) {
+     TimelineSortField.modified => 'lae.updated_at',
+     TimelineSortField.added => 'lae.created_at',
++    TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
+     TimelineSortField.taken => throw ArgumentError('The default sort uses the upstream query, not SortedTimelineSql'),
+   };
+ 
++  static bool _isSize(TimelineSortField sort) => sort == TimelineSortField.size;
++
++  // Size order has no days: every asset shares one constant "day" (a single bucket) and is ordered by size alone.
++  static const String _sizeDay = "'1970-01-01'";
++  static const String _remoteSizeOrder = 'COALESCE(ex.file_size, -1)';
++  static const String _localSizeOrder = '-1'; // device-only photos have no known size: last
++  static const String _sizeJoin = 'LEFT JOIN remote_exif_entity ex ON ex.asset_id = rae.id';
++
++  static String _remoteDay(TimelineSortField sort) => _isSize(sort) ? _sizeDay : _day(_remoteTimestamp(sort));
++  static String _localDay(TimelineSortField sort) => _isSize(sort) ? _sizeDay : _day(_localTimestamp(sort));
++  static String _remoteOrder(TimelineSortField sort) =>
++      _isSize(sort) ? _remoteSizeOrder : _order(_remoteTimestamp(sort));
++  static String _localOrder(TimelineSortField sort) => _isSize(sort) ? _localSizeOrder : _order(_localTimestamp(sort));
++
+   // Local calendar day as YYYY-MM-DD. The COALESCE keeps a malformed timestamp from producing a NULL bucket.
+   static String _day(String timestamp) => "COALESCE(date($timestamp, 'localtime'), '1970-01-01')";
+ 
+@@ -94,12 +112,12 @@ AND lae.group_date IS NOT NULL''';
+         '''
+ SELECT COUNT(*) AS asset_count, sort_day AS bucket_date
+ FROM (
+-  SELECT ${_day(_remoteTimestamp(sort))} AS sort_day
++  SELECT ${_remoteDay(sort)} AS sort_day
+   FROM remote_asset_entity rae
+   LEFT JOIN stack_entity se ON rae.stack_id = se.id
+   WHERE $remoteFilter
+   UNION ALL
+-  SELECT ${_day(_localTimestamp(sort))} AS sort_day
++  SELECT ${_localDay(sort)} AS sort_day
+   FROM local_asset_entity lae
+   WHERE $localFilter
+ )
+@@ -123,17 +141,18 @@ FROM (
+   SELECT
+     'r' AS kind,
+     rae.id AS id,
+-    ${_day(_remoteTimestamp(sort))} AS sort_day,
+-    ${_order(_remoteTimestamp(sort))} AS sort_ts
++    ${_remoteDay(sort)} AS sort_day,
++    ${_remoteOrder(sort)} AS sort_ts
+   FROM remote_asset_entity rae
++  ${_isSize(sort) ? _sizeJoin : ''}
+   LEFT JOIN stack_entity se ON rae.stack_id = se.id
+   WHERE $remoteFilter
+   UNION ALL
+   SELECT
+     'l' AS kind,
+     lae.id AS id,
+-    ${_day(_localTimestamp(sort))} AS sort_day,
+-    ${_order(_localTimestamp(sort))} AS sort_ts
++    ${_localDay(sort)} AS sort_day,
++    ${_localOrder(sort)} AS sort_ts
+   FROM local_asset_entity lae
+   WHERE $localFilter
+ )
+@@ -146,7 +165,7 @@ ORDER BY sort_day DESC, sort_ts DESC, id DESC''';
+     final direction = ascending ? 'ASC' : 'DESC';
+     final sql =
+         '''
+-SELECT COUNT(*) AS asset_count, ${_day(_remoteTimestamp(sort))} AS bucket_date
++SELECT COUNT(*) AS asset_count, ${_remoteDay(sort)} AS bucket_date
+ FROM remote_asset_entity rae
+ INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
+ WHERE rae.deleted_at IS NULL AND raa.album_id = ?
+@@ -157,14 +176,16 @@ ORDER BY bucket_date $direction''';
+ 
+   /// Every asset key of a remote album in the same order as [albumBuckets] (see [mainAssetOrder] for why it is whole).
+   static SqlStatement albumAssetOrder(String albumId, TimelineSortField sort, {required bool ascending}) {
+-    final direction = ascending ? 'ASC' : 'DESC';
++    // File size is always largest first, whatever the album's own date order is.
++    final direction = ascending && !_isSize(sort) ? 'ASC' : 'DESC';
+     final sql =
+         '''
+ SELECT 'r' AS kind, rae.id AS id
+ FROM remote_asset_entity rae
++${_isSize(sort) ? _sizeJoin : ''}
+ INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
+ WHERE rae.deleted_at IS NULL AND raa.album_id = ?
+-ORDER BY ${_day(_remoteTimestamp(sort))} $direction, ${_order(_remoteTimestamp(sort))} $direction, rae.id $direction''';
++ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.id $direction''';
+     return SqlStatement(sql, [Variable.withString(albumId)]);
+   }
+ }
+diff --git a/mobile/lib/fork/timeline_view/model/timeline_view_models.dart b/mobile/lib/fork/timeline_view/model/timeline_view_models.dart
+index 9e14faa..4576a4e 100644
+--- a/mobile/lib/fork/timeline_view/model/timeline_view_models.dart
++++ b/mobile/lib/fork/timeline_view/model/timeline_view_models.dart
+@@ -28,6 +28,10 @@ enum TimelineSortField {
+ 
+   /// When the asset was added to Immich (server upload date).
+   added,
++
++  /// File size, largest first (server assets only; device-only assets have no known size and come last). The grid is
++  /// not split into dated sections in this order (see [TimelineViewPrefs.effectiveGrouping]). Appended: names persist.
++  size,
+ }
+ 
+ /// Screens that carry their own, separately persisted, view settings.
+@@ -55,6 +59,25 @@ enum TimelineViewSurface {
+   recents,
+ }
+ 
++extension TimelineViewSurfaceSorts on TimelineViewSurface {
++  /// The sort orders offered on this screen.
++  ///
++  /// * Device screens (device albums, Recents): date taken only. Their photos have no upload date, no stored file size,
++  ///   and re-sorting a whole 30,000-photo library in memory would be slow, so the sort button is hidden there.
++  /// * Photos tab and cloud albums: everything, including file size (answered by the database, no photos loaded).
++  /// * Other server screens: the date orders.
++  Set<TimelineSortField> get allowedSorts => switch (this) {
++    TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {TimelineSortField.taken},
++    TimelineViewSurface.main || TimelineViewSurface.album => const {
++      TimelineSortField.taken,
++      TimelineSortField.modified,
++      TimelineSortField.added,
++      TimelineSortField.size,
++    },
++    _ => const {TimelineSortField.taken, TimelineSortField.modified, TimelineSortField.added},
++  };
++}
++
+ /// Grouping + sort choice for a single screen.
+ @immutable
+ class TimelineViewPrefs {
+@@ -65,8 +88,11 @@ class TimelineViewPrefs {
+ 
+   static const TimelineViewPrefs defaults = TimelineViewPrefs();
+ 
++  /// The grouping actually applied: sorting by file size has no dates to section by, so it is always one grid.
++  TimelineGrouping get effectiveGrouping => sort == TimelineSortField.size ? TimelineGrouping.none : grouping;
++
+   /// The scrubber's "snap to month" jumps between month boundaries. With no sections there is nothing to snap to.
+-  bool get snapsToMonth => grouping != TimelineGrouping.none;
++  bool get snapsToMonth => effectiveGrouping != TimelineGrouping.none;
+ 
+   TimelineViewPrefs copyWith({TimelineGrouping? grouping, TimelineSortField? sort}) =>
+       TimelineViewPrefs(grouping: grouping ?? this.grouping, sort: sort ?? this.sort);
+@@ -107,7 +133,12 @@ class TimelineViewPrefsState {
+ 
+   static const TimelineViewPrefsState defaults = TimelineViewPrefsState();
+ 
+-  TimelineViewPrefs forSurface(TimelineViewSurface surface) => _bySurface[surface] ?? TimelineViewPrefs.defaults;
++  /// The saved choice for [surface], with a sort the screen does not offer (e.g. an old "date added" saved for a device
++  /// album) replaced by date taken.
++  TimelineViewPrefs forSurface(TimelineViewSurface surface) {
++    final saved = _bySurface[surface] ?? TimelineViewPrefs.defaults;
++    return surface.allowedSorts.contains(saved.sort) ? saved : saved.copyWith(sort: TimelineSortField.taken);
++  }
+ 
+   TimelineViewPrefs get main => forSurface(TimelineViewSurface.main);
+ 
+diff --git a/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart b/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart
+index cae7b67..8e47eb1 100644
+--- a/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart
++++ b/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart
+@@ -2,6 +2,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/domain/models/timeline.model.dart';
+ import 'package:immich_mobile/domain/services/timeline.service.dart';
+ import 'package:immich_mobile/fork/timeline_view/data/in_memory_sorted_query.dart';
++import 'package:immich_mobile/fork/timeline_view/data/local_sync_refresh.dart';
+ import 'package:immich_mobile/fork/timeline_view/data/sorted_timeline_queries.dart';
+ import 'package:immich_mobile/fork/timeline_view/logic/bucket_regrouper.dart';
+ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart';
+@@ -58,7 +59,9 @@ TimelineService createTimelineViewService(
+     _ when sqlSorted != null => sqlSorted(TimelineViewSortedQueries(db), prefs.sort),
+     _ => InMemorySortedQuery(upstream, prefs.sort).query,
+   };
+-  return TimelineService(_withGrouping(base, prefs.grouping));
++  // Device-photo screens: refresh the cloud icons when uploads finish (see local_sync_refresh.dart).
++  final live = base.origin == TimelineOrigin.localAlbum ? refreshOnBackupChanges(base, db) : base;
++  return TimelineService(_withGrouping(live, prefs.effectiveGrouping));
+ }
+ 
+ /// Same assets in the same order as [base]; only the bucket stream is regrouped.
+diff --git a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+index 273d8de..b5d71ed 100644
+--- a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
++++ b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+@@ -19,6 +19,7 @@ const Map<TimelineSortField, String> _sortLabels = {
+   TimelineSortField.taken: 'Date taken',
+   TimelineSortField.modified: 'Date modified',
+   TimelineSortField.added: 'Date added to Immich',
++  TimelineSortField.size: 'File size (largest first)',
+ };
+ 
+ /// App bar for the photos tab: upstream's default bar plus the two view buttons.
+@@ -87,22 +88,28 @@ class TimelineViewButtons extends ConsumerWidget {
+           icon: Icon(Icons.calendar_view_month_outlined, color: iconColor, shadows: iconShadows),
+           onSelected: (grouping) => notifier.setGrouping(surface, grouping),
+           itemBuilder: (context) => [
+-            const PopupMenuItem<TimelineGrouping>(enabled: false, child: Text('Group by')),
++            PopupMenuItem<TimelineGrouping>(
++              enabled: false,
++              child: Text(prefs.sort == TimelineSortField.size ? 'Group by (off while sorting by size)' : 'Group by'),
++            ),
+             for (final grouping in TimelineGrouping.values)
+               CheckedPopupMenuItem<TimelineGrouping>(
++                enabled: prefs.sort != TimelineSortField.size,
+                 value: grouping,
+                 checked: grouping == prefs.grouping,
+                 child: Text(_groupingLabels[grouping]!),
+               ),
+           ],
+         ),
+-        PopupMenuButton<TimelineSortField>(
++        // Screens with a single sort order (device albums, Recents) have nothing to choose, so no button.
++        if (surface.allowedSorts.length > 1)
++          PopupMenuButton<TimelineSortField>(
+           tooltip: 'Sort photos',
+           icon: Icon(Icons.sort_rounded, color: iconColor, shadows: iconShadows),
+           onSelected: (sort) => notifier.setSort(surface, sort),
+           itemBuilder: (context) => [
+             const PopupMenuItem<TimelineSortField>(enabled: false, child: Text('Sort by')),
+-            for (final sort in TimelineSortField.values)
++            for (final sort in TimelineSortField.values.where(surface.allowedSorts.contains))
+               CheckedPopupMenuItem<TimelineSortField>(
+                 value: sort,
+                 checked: sort == prefs.sort,
+diff --git a/mobile/test/fork/timeline_view/local_sync_refresh_test.dart b/mobile/test/fork/timeline_view/local_sync_refresh_test.dart
+new file mode 100644
+index 0000000..2424451
+--- /dev/null
++++ b/mobile/test/fork/timeline_view/local_sync_refresh_test.dart
+@@ -0,0 +1,39 @@
++import 'dart:async';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:immich_mobile/domain/models/timeline.model.dart';
++import 'package:immich_mobile/fork/timeline_view/data/local_sync_refresh.dart';
++
++void main() {
++  test('repeats the latest buckets when the signal changes, ignoring the signal starting value', () async {
++    final buckets = StreamController<List<Bucket>>();
++    final signal = StreamController<int>();
++    final seen = <List<Bucket>>[];
++    final sub = mergeRefreshSignal(buckets.stream, signal.stream).listen(seen.add);
++
++    signal.add(5); // starting value: ignored (and nothing to repeat yet)
++    await pumpEventQueue();
++    expect(seen, isEmpty);
++
++    const first = [Bucket(assetCount: 2)];
++    buckets.add(first);
++    await pumpEventQueue();
++    expect(seen, hasLength(1));
++
++    signal.add(6); // an upload finished
++    await pumpEventQueue();
++    expect(seen, hasLength(2));
++    expect(seen.last, first);
++    expect(identical(seen.last, first), isFalse, reason: 'a new list instance, so identity-based listeners notice');
++
++    const second = [Bucket(assetCount: 3)];
++    buckets.add(second);
++    signal.add(7);
++    await pumpEventQueue();
++    expect(seen.last, second);
++
++    await sub.cancel();
++    expect(buckets.hasListener, isFalse);
++    expect(signal.hasListener, isFalse);
++  });
++}
+diff --git a/mobile/test/fork/timeline_view/sorted_timeline_queries_test.dart b/mobile/test/fork/timeline_view/sorted_timeline_queries_test.dart
+index efe2abb..70da562 100644
+--- a/mobile/test/fork/timeline_view/sorted_timeline_queries_test.dart
++++ b/mobile/test/fork/timeline_view/sorted_timeline_queries_test.dart
+@@ -1,6 +1,7 @@
+ import 'package:drift/drift.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:immich_mobile/data/db/main/table/remote/asset.drift.dart';
++import 'package:immich_mobile/data/db/main/table/remote/exif.drift.dart';
+ import 'package:immich_mobile/domain/models/album/album.model.dart';
+ import 'package:immich_mobile/domain/models/album/local_album.model.dart';
+ import 'package:immich_mobile/domain/models/timeline.model.dart';
+@@ -79,6 +80,29 @@ void main() {
+       ]);
+     });
+ 
++    test('size sort is one bucket, largest first, unknown sizes last', () async {
++      Future<void> withSize(String id, int? bytes) async {
++        await addRemote(id, created: noon(2026, 1, 1));
++        if (bytes != null) {
++          await ctx.db.into(ctx.db.remoteExifEntity).insert(
++            RemoteExifEntityCompanion.insert(assetId: id, fileSize: Value(bytes)),
++          );
++        }
++      }
++
++      await withSize('small', 10);
++      await withSize('unknown', null);
++      await withSize('big', 5000);
++      await withSize('medium', 300);
++
++      final query = queries.main([userId], TimelineSortField.size);
++      final buckets = await query.bucketSource().first;
++      expect(buckets, hasLength(1));
++      expect(buckets.single.assetCount, 4);
++      final assets = await query.assetSource(0, 10);
++      expect(assets.map((a) => a.remoteId), ['big', 'medium', 'small', 'unknown']);
++    });
++
+     test('paging returns consecutive slices of the same order', () async {
+       for (var i = 1; i <= 5; i++) {
+         await addRemote('asset-$i', created: noon(2020, 1, 1), modified: noon(2026, 1, i));
+diff --git a/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart b/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart
+index 4a9ccbd..fa233ae 100644
+--- a/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart
++++ b/mobile/test/fork/timeline_view/sorted_timeline_sql_test.dart
+@@ -58,6 +58,30 @@ void main() {
+     expect(sql, contains('COALESCE(rae.uploaded_at, rae.created_at)'));
+   });
+ 
++  group('file size sort', () {
++    const size = TimelineSortField.size;
++
++    test('binds the right number of variables and joins exif only for the asset order', () {
++      for (final statement in [
++        SortedTimelineSql.mainBuckets(users, size),
++        SortedTimelineSql.mainAssetOrder(users, size),
++        SortedTimelineSql.albumBuckets('a', size, ascending: true),
++        SortedTimelineSql.albumAssetOrder('a', size, ascending: true),
++      ]) {
++        expect(statement.variables, hasLength(placeholders(statement.sql)), reason: statement.sql);
++      }
++      expect(SortedTimelineSql.mainAssetOrder(users, size).sql, contains('remote_exif_entity'));
++      expect(SortedTimelineSql.mainBuckets(users, size).sql, isNot(contains('remote_exif_entity')));
++    });
++
++    test('is a single bucket and orders by size, largest first, even for an ascending album', () {
++      expect(SortedTimelineSql.mainBuckets(users, size).sql, contains("'1970-01-01' AS sort_day"));
++      final albumOrder = SortedTimelineSql.albumAssetOrder('a', size, ascending: true).sql;
++      expect(albumOrder, contains('COALESCE(ex.file_size, -1) DESC'));
++      expect(albumOrder, isNot(contains(' ASC')));
++    });
++  });
++
+   test('the default sort is not served by this class', () {
+     expect(() => SortedTimelineSql.mainBuckets(users, TimelineSortField.taken), throwsArgumentError);
+   });
+diff --git a/mobile/test/fork/timeline_view/timeline_view_models_test.dart b/mobile/test/fork/timeline_view/timeline_view_models_test.dart
+index 4694497..a4daaba 100644
+--- a/mobile/test/fork/timeline_view/timeline_view_models_test.dart
++++ b/mobile/test/fork/timeline_view/timeline_view_models_test.dart
+@@ -56,6 +56,29 @@ void main() {
+     expect(restored.forSurface(TimelineViewSurface.picker), TimelineViewPrefs.defaults);
+   });
+ 
++  test('device screens only offer date taken; the photos tab and cloud albums offer file size', () {
++    expect(TimelineViewSurface.localAlbum.allowedSorts, {TimelineSortField.taken});
++    expect(TimelineViewSurface.recents.allowedSorts, {TimelineSortField.taken});
++    expect(TimelineViewSurface.main.allowedSorts, contains(TimelineSortField.size));
++    expect(TimelineViewSurface.album.allowedSorts, contains(TimelineSortField.size));
++    expect(TimelineViewSurface.favorite.allowedSorts, isNot(contains(TimelineSortField.size)));
++  });
++
++  test('a saved sort the screen does not offer reads as date taken', () {
++    final state = TimelineViewPrefsState.fromJson(const {
++      'localAlbum': {'grouping': 'month', 'sort': 'added'},
++    });
++    expect(state.forSurface(TimelineViewSurface.localAlbum).sort, TimelineSortField.taken);
++    expect(state.forSurface(TimelineViewSurface.localAlbum).grouping, TimelineGrouping.month);
++  });
++
++  test('sorting by size is one ungrouped grid with no month snapping', () {
++    const prefs = TimelineViewPrefs(grouping: TimelineGrouping.month, sort: TimelineSortField.size);
++    expect(prefs.effectiveGrouping, TimelineGrouping.none);
++    expect(prefs.snapsToMonth, isFalse);
++    expect(prefs.copyWith(sort: TimelineSortField.taken).effectiveGrouping, TimelineGrouping.month);
++  });
++
+   test('only the no-grouping view disables scrubber month snapping', () {
+     for (final grouping in TimelineGrouping.values) {
+       expect(TimelineViewPrefs(grouping: grouping).snapsToMonth, grouping != TimelineGrouping.none);
+-- 
+2.43.0
+
