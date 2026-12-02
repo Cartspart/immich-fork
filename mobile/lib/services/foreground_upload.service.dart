@@ -11,6 +11,9 @@ import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/network_capability_extensions.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
+import 'package:immich_mobile/fork/album_by_name/album_name_matcher.dart'; // FORK(album-by-name)
+import 'package:immich_mobile/providers/infrastructure/album.provider.dart'; // FORK(album-by-name): remoteAlbumServiceProvider
+import 'package:immich_mobile/providers/user.provider.dart'; // FORK(album-by-name): currentUserProvider
 import 'package:immich_mobile/fork/remember_uploads/share_upload_matcher.dart'; // FORK(remember-uploads)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/backup.repository.dart';
@@ -48,6 +51,20 @@ final foregroundUploadServiceProvider = Provider((ref) {
     ref.watch(assetMediaRepositoryProvider),
     ref.watch(assetServiceProvider),
     forkShareMatcher: ShareUploadMatcher(ref.watch(driftProvider), ref.watch(nativeSyncApiProvider)), // FORK(remember-uploads)
+    // FORK(album-by-name): lazy lookups (ref.read at call time) so there is no provider cycle with RemoteAlbumService.
+    forkAlbumMatcher: AlbumNameMatcher(
+      localAlbumNames: AlbumNameMatcher.namesFromDatabase(ref.watch(driftProvider)),
+      findOwnAlbumByName: (name) async {
+        final owner = ref.read(currentUserProvider);
+        if (owner == null) return null;
+        return (await ref.read(driftProvider).remoteAlbumRepository.getByName(name, owner.id))?.id;
+      },
+      link: (albumId, remoteId, source) async {
+        final owner = ref.read(currentUserProvider);
+        if (owner == null) return 0;
+        return ref.read(remoteAlbumServiceProvider).linkUploadedAssetToAlbum(albumId, remoteId, owner, source);
+      },
+    ),
   );
 });
 
@@ -65,9 +82,12 @@ class ForegroundUploadService {
     this._assetMediaRepository,
     this._assetService, {
     ShareUploadMatcher? forkShareMatcher, // FORK(remember-uploads)
-  }) : _forkShareMatcher = forkShareMatcher; // FORK(remember-uploads)
+    AlbumNameMatcher? forkAlbumMatcher, // FORK(album-by-name)
+  }) : _forkShareMatcher = forkShareMatcher,
+       _forkAlbumMatcher = forkAlbumMatcher; // FORK(remember-uploads, album-by-name)
 
   final ShareUploadMatcher? _forkShareMatcher; // FORK(remember-uploads)
+  final AlbumNameMatcher? _forkAlbumMatcher; // FORK(album-by-name)
   final UploadRepository _uploadRepository;
   final StorageRepository _storageRepository;
   final BackupRepository _backupRepository;
@@ -433,6 +453,7 @@ class ForegroundUploadService {
     } catch (error) {
       _logger.warning("Failed to stack the upload of ${asset.localId}: $error");
     }
+    await _forkAlbumMatcher?.addToMatchingAlbums(asset, remoteId); // FORK(album-by-name)
   }
 
   Future<UploadResult> _uploadSingleFile(

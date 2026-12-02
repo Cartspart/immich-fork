@@ -187,6 +187,33 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
 - Tests: `sorted_timeline_sql_test`, `sorted_timeline_queries_test` (size), `timeline_view_models_test`,
   `local_sync_refresh_test`.
 
+## Feature: album-by-name (uploads join the same-named server album)
+
+### What the user sees
+After a photo is uploaded from the app (manual upload from "On this device" / Recents, or automatic backup), it is also
+added to every server album that has **exactly the same name** as a device album the photo is in.
+- Only albums you own that already exist on the server; nothing is created.
+- Names must match exactly (capitals and spelling).
+- A photo in several device albums joins every matching server album. The phone's own "Recent" album is ignored.
+- Re-uploading a photo the server already has still files it into the album (the server returns the existing asset).
+- Not covered: photos sent through the Android share sheet (the app does not know which device album they came from).
+- Failures are only logged; they never affect the upload.
+
+### How it works
+`fork/album_by_name/album_name_matcher.dart` (`AlbumNameMatcher`) reads the device album names of the uploaded photo,
+finds your own server album with that name (`RemoteAlbumRepository.getByName`) and adds the photo with upstream's
+`RemoteAlbumService.linkUploadedAssetToAlbum` (also stores a placeholder row so the album shows it immediately).
+Lookups are injected, so it is unit tested without a database.
+
+### Upstream hook points
+| File | Change |
+|---|---|
+| `services/foreground_upload.service.dart` | optional ctor param `forkAlbumMatcher`, provider builds it (lazy `ref.read`, no provider cycle), call at the end of `_handleUploadSuccess`, 3 imports |
+| `fork/device_albums/logic/device_album_organizer.dart` | `isSystemAllAlbumRef` (shared "Recent" test) |
+
+### Tests
+`test/fork/album_by_name/album_name_matcher_test.dart`.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

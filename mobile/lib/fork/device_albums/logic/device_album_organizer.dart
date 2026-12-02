@@ -16,7 +16,10 @@ class DeviceAlbumSections {
 
 /// True for the platform's built-in "all photos" album (Android "Recent"). The fork shows its own virtual "Recents"
 /// entry instead, so this one is hidden to avoid a duplicate. Same test upstream's backup page uses.
-bool isSystemAllAlbum(LocalAlbum album) => album.id == 'isAll' || album.name == 'Recent' || album.name == 'Recents';
+bool isSystemAllAlbum(LocalAlbum album) => isSystemAllAlbumRef(album.id, album.name);
+
+/// [isSystemAllAlbum] for callers that only have the id and name.
+bool isSystemAllAlbumRef(String id, String name) => id == 'isAll' || name == 'Recent' || name == 'Recents';
 
 /// Splits [albums] into synced / not synced and sorts each section by [sort]. Pure function, no I/O.
 ///
