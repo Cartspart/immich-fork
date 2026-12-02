@@ -187,6 +187,45 @@ reading upstream source. Before release run: `flutter pub get && dart run build_
 - Tests: `sorted_timeline_sql_test`, `sorted_timeline_queries_test` (size), `timeline_view_models_test`,
   `local_sync_refresh_test`.
 
+## Feature: album-sorter
+
+### What the user sees
+A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter**.
+1. **Start screen:** sort all photos or one album; order by date taken / modified / added to Immich, newest or oldest
+   first; optionally pick the photo to start from (a grid of every photo in that order). Choices are remembered.
+2. **Sorting screen:** a carousel shows one photo at a time (swipe to browse). Small round pictures of the albums the photo
+   is already in sit in its top-right corner. Below is a grid of your albums:
+   - **tap** an album: the photo goes into it and the carousel moves on. If the photo is already in that album (tile ticked)
+     the tap takes it out again and stays on the photo.
+   - **long press** an album: multi-select mode (ticks the albums the photo is already in); tap albums to tick/untick, then
+     the check mark applies all changes and moves on (the X cancels).
+   - first tiles: **New album** (asks for a name, creates it with the photo, adds its tile; while multi-selecting it is just
+     ticked), **Skip**, **Trash** (Immich's trash, never a permanent delete; hidden if the server has no trash).
+   - **reorder** (arrows icon in the app bar): long press a tile and drag; dragging near the top/bottom edge scrolls the grid.
+     The arrangement is saved; albums you have never arranged (new ones) show first.
+   - **undo** (app bar) reverts the last decision (albums, or restores from trash) and goes back to that photo.
+   - small message chip ("Added to Cats"), light haptics, and an "All done" page with the count.
+- Only server photos you own are sorted (archived/locked photos and photos only on the phone are not included). Only albums
+  you own are shown as tiles.
+
+### How it works
+- `fork/album_sorter/logic/sorter_session.dart`: all state and rules (position, per-photo albums, multi-select, undo) as a
+  `ChangeNotifier` over a small `AlbumSorterOps` interface, so it is unit tested with a fake. Changes show immediately and are
+  sent to the server in order in the background; a refused change is reverted and reported.
+- `data/album_sorter_sql.dart`: ids of the photos in order (same filters as the Photos tab) and album membership.
+  `data/app_album_sorter_ops.dart` implements the ops with the app's own services (album notifier, `RemoteAlbumService.removeAssets`,
+  `AssetService.trash/restoreTrash`), so the rest of the app stays in step.
+- Prefs (order, direction, album arrangement): one JSON row in the `settings` table, key `fork.album_sorter.prefs`.
+- Screens are opened with a plain `MaterialPageRoute` on the root navigator: no new auto_route route, no codegen.
+
+### Upstream hook points
+| File | Change |
+|---|---|
+| `presentation/pages/album.page.dart` | one `IconButton` in the app bar `actions` calling `openAlbumSorter(context)` + 1 import |
+
+### Tests
+`test/fork/album_sorter/album_sorter_logic_test.dart`, `sorter_session_test.dart`.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
