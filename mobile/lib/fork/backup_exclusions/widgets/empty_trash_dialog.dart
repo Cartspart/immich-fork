@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
 import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
+import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/action.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
@@ -29,9 +31,13 @@ Future<bool> showEmptyTrashWithExclusion(BuildContext context, WidgetRef ref) as
     return false;
   }
 
+  final thumbs = await BackupExclusionSql(db).localAssets(photos.map((p) => p.checksum));
+  if (!context.mounted) {
+    return true;
+  }
   final exclude = await showDialog<bool?>(
     context: context,
-    builder: (_) => _EmptyTrashDialog(photos: photos),
+    builder: (_) => _EmptyTrashDialog(photos: photos, thumbs: thumbs),
   );
   if (exclude == null) {
     return true; // cancelled
@@ -58,8 +64,9 @@ Future<bool> showEmptyTrashWithExclusion(BuildContext context, WidgetRef ref) as
 
 class _EmptyTrashDialog extends StatefulWidget {
   final List<TrashedSyncedPhoto> photos;
+  final Map<String, LocalAsset> thumbs;
 
-  const _EmptyTrashDialog({required this.photos});
+  const _EmptyTrashDialog({required this.photos, required this.thumbs});
 
   @override
   State<_EmptyTrashDialog> createState() => _EmptyTrashDialogState();
@@ -108,7 +115,16 @@ class _EmptyTrashDialogState extends State<_EmptyTrashDialog> {
                     itemCount: photos.length,
                     itemBuilder: (context, i) => ListTile(
                       dense: true,
-                      leading: const Icon(Icons.image_outlined),
+                      leading: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: widget.thumbs[photos[i].checksum] == null
+                              ? const ColoredBox(color: Colors.black12, child: Icon(Icons.image_outlined))
+                              : Thumbnail.fromAsset(asset: widget.thumbs[photos[i].checksum]),
+                        ),
+                      ),
                       title: Text(photos[i].name, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(photos[i].album, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),

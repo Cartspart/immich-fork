@@ -11,6 +11,7 @@ import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/network_capability_extensions.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
+import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
 import 'package:immich_mobile/fork/remember_uploads/share_upload_matcher.dart'; // FORK(remember-uploads)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/backup.repository.dart';
@@ -48,6 +49,7 @@ final foregroundUploadServiceProvider = Provider((ref) {
     ref.watch(assetMediaRepositoryProvider),
     ref.watch(assetServiceProvider),
     forkShareMatcher: ShareUploadMatcher(ref.watch(driftProvider), ref.watch(nativeSyncApiProvider)), // FORK(remember-uploads)
+    forkOnUploaded: (checksum) => ref.read(backupExclusionServiceProvider).remove({checksum}), // FORK(backup-exclusions)
   );
 });
 
@@ -65,9 +67,12 @@ class ForegroundUploadService {
     this._assetMediaRepository,
     this._assetService, {
     ShareUploadMatcher? forkShareMatcher, // FORK(remember-uploads)
-  }) : _forkShareMatcher = forkShareMatcher; // FORK(remember-uploads)
+    Future<void> Function(String checksum)? forkOnUploaded, // FORK(backup-exclusions)
+  }) : _forkShareMatcher = forkShareMatcher,
+       _forkOnUploaded = forkOnUploaded; // FORK(remember-uploads, backup-exclusions)
 
   final ShareUploadMatcher? _forkShareMatcher; // FORK(remember-uploads)
+  final Future<void> Function(String checksum)? _forkOnUploaded; // FORK(backup-exclusions)
   final UploadRepository _uploadRepository;
   final StorageRepository _storageRepository;
   final BackupRepository _backupRepository;
@@ -428,6 +433,12 @@ class ForegroundUploadService {
 
   Future<void> _handleUploadSuccess(LocalAsset asset, String remoteId, UploadCallbacks callbacks) async {
     callbacks.onSuccess?.call(asset.localId!, remoteId);
+    // FORK(backup-exclusions): a photo that is on the server no longer belongs on the "do not back up" list
+    if (asset.checksum case final checksum?) {
+      try {
+        await _forkOnUploaded?.call(checksum);
+      } catch (_) {}
+    }
     try {
       await _assetService.stackEditedUpload(asset.localId!, remoteId, asset.checksum);
     } catch (error) {

@@ -7,6 +7,9 @@ import 'package:immich_ui/src/internal.dart';
 
 class ImmichColumnButton extends StatefulWidget {
   final IconData icon;
+
+  /// FORK(smart-delete): shown instead of [icon] when given
+  final Widget? iconWidget;
   final String label;
   final FutureOr<void> Function() onPressed;
   final FutureOr<void> Function()? onLongPress;
@@ -16,6 +19,7 @@ class ImmichColumnButton extends StatefulWidget {
   const ImmichColumnButton({
     super.key,
     required this.icon,
+    this.iconWidget,
     required this.label,
     required this.onPressed,
     this.onLongPress,
@@ -71,7 +75,7 @@ class _ImmichColumnButtonState extends State<ImmichColumnButton> {
                     dimension: ImmichIconSize.md,
                     child: CircularProgressIndicator(strokeWidth: ImmichBorderWidth.lg),
                   )
-                : Icon(widget.icon, size: ImmichIconSize.md),
+                : (widget.iconWidget ?? Icon(widget.icon, size: ImmichIconSize.md)),
             const SizedBox(height: ImmichSpacing.sm),
             Text(
               widget.label,

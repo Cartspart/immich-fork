@@ -97,6 +97,10 @@ class BackupExclusionService {
       return;
     }
     final state = await _store.load();
+    // Nothing on the list: no write and, above all, no network request.
+    if (!state.entries.any((e) => checksums.contains(e.checksum))) {
+      return;
+    }
     await _store.save(state.copyWith(entries: withoutChecksums(state.entries, checksums), dirty: true));
     _scheduleMirror();
   }

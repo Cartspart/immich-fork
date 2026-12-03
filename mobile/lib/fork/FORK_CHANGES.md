@@ -277,6 +277,30 @@ Hooks in upstream files:
 | `presentation/pages/trash.page.dart` | "Empty trash" tries the fork dialog first |
 | `pages/backup/backup.page.dart` | one `ExcludedPhotosTile` row |
 
+## Smart delete (trash button that knows where a photo lives)
+
+Code: `mobile/lib/fork/smart_delete/smart_delete_action.dart`. Replaces the behaviour and icon of upstream's `DeleteAction`
+(viewer bottom bar and every multi-select bottom sheet) while the delete is a trash, not a permanent delete.
+
+- **Icon:** a trash can with a small cloud (server only), a small phone (device only), or both badges (on both / mixed).
+- **Server only:** trashes on the server (with undo), as before.
+- **Device only:** asks for Android's device-trash prompt (upstream's cleanup); the photo is also removed from the exclusion list.
+- **On both:** a tap uses the remembered choice (default: both, which is what upstream does). A long press opens a sheet with
+  *server and device* / *server only* (keeps the phone copy; if its album is backed up it is added to the exclusion list first,
+  and rolled back if the server call fails) / *device only* (keeps the server copy). The last choice is remembered in
+  `settings` (`fork.smart_delete.dual_mode`). In a mixed selection the choice applies to the photos on both; the others follow
+  their own rule. The phone prompt comes first, so declining it cancels everything (as upstream).
+- Anything that upstream deletes permanently (already in the trash or the locked folder, or a server without trash) is untouched.
+- Manual uploads also remove the photo from the exclusion list (`ForegroundUploadService._handleUploadSuccess`).
+
+| File | Hook |
+|---|---|
+| `presentation/actions/delete.action.dart` | `DeleteAction.create` asks `forkSmartDeleteItem` first |
+| `presentation/actions/action.dart` | `ActionItem.iconWidget` |
+| `presentation/actions/action.widget.dart`, `presentation/widgets/asset_viewer/bottom_bar.widget.dart` | pass `iconWidget` on |
+| `packages/ui/lib/src/components/column_button.dart` | optional `iconWidget` |
+| `services/foreground_upload.service.dart` | `forkOnUploaded` callback after a successful upload |
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

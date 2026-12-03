@@ -23,7 +23,13 @@ List<Widget> _actionColumnButtons(BuildContext context, WidgetRef ref, List<Acti
     .map((a) => a.create(context, ref))
     .nonNulls
     .map<ImmichColumnButton>(
-      (item) => .new(icon: item.icon, label: item.label, onPressed: item.onAction, onLongPress: item.onSecondaryAction),
+      (item) => .new(
+        icon: item.icon,
+        iconWidget: item.iconWidget, // FORK(smart-delete)
+        label: item.label,
+        onPressed: item.onAction,
+        onLongPress: item.onSecondaryAction,
+      ),
     )
     .toList(growable: false);
 

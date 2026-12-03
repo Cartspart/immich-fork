@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -10,24 +11,79 @@ import 'package:immich_mobile/presentation/widgets/images/full_image.widget.dart
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Opens the "Excluded photos" screen (root navigator, so no generated route is needed).
 Future<void> openExcludedPhotos(BuildContext context) =>
     Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => const ExcludedPhotosPage()));
 
-/// A row for the backup screen that opens [ExcludedPhotosPage].
-class ExcludedPhotosTile extends ConsumerWidget {
+/// A card for the backup screen that opens [ExcludedPhotosPage], showing how many photos are excluded.
+class ExcludedPhotosTile extends ConsumerStatefulWidget {
   const ExcludedPhotosTile({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.cloud_off_outlined),
-      title: const Text('Excluded photos'),
-      subtitle: const Text('Photos kept on this phone and never backed up'),
-      trailing: const Icon(Icons.chevron_right_rounded),
-      onTap: () => unawaited(openExcludedPhotos(context)),
+  ConsumerState<ExcludedPhotosTile> createState() => _ExcludedPhotosTileState();
+}
+
+class _ExcludedPhotosTileState extends ConsumerState<ExcludedPhotosTile> {
+  int? _count;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    final state = await ref.read(backupExclusionServiceProvider).load();
+    if (mounted) {
+      setState(() => _count = state.entries.length);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(20)),
+        side: BorderSide(color: scheme.outlineVariant, width: 1),
+      ),
+      elevation: 0,
+      borderOnForeground: false,
+      child: ListTile(
+        minVerticalPadding: 18,
+        title: Text('Excluded photos', style: Theme.of(context).textTheme.titleMedium),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'Kept on this phone and never backed up',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_count != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(12)),
+                child: Text(
+                  '$_count',
+                  style: TextStyle(color: scheme.onPrimaryContainer, fontWeight: FontWeight.w600),
+                ),
+              ),
+            const SizedBox(width: 4),
+            const Icon(Icons.chevron_right_rounded),
+          ],
+        ),
+        onTap: () async {
+          await openExcludedPhotos(context);
+          if (mounted) {
+            unawaited(_refresh());
+          }
+        },
+      ),
     );
   }
 }
@@ -75,6 +131,26 @@ class _ExcludedPhotosPageState extends ConsumerState<ExcludedPhotosPage> {
       );
       _pruned = 0;
     }
+  }
+
+  /// Opens the phone photo in the default gallery app (it can then be seen among its neighbours and deleted there).
+  /// Falls back to a simple in-app viewer if no app handles it. Nothing is uploaded either way.
+  Future<void> _open(LocalAsset asset, ExclusionEntry entry) async {
+    if (Platform.isAndroid) {
+      final kind = asset.type == AssetType.video ? 'video' : 'images';
+      final uri = Uri.parse('content://media/external/$kind/media/${asset.id}');
+      try {
+        if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          return;
+        }
+      } catch (_) {}
+    }
+    if (!mounted) {
+      return;
+    }
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(builder: (_) => _LocalPhotoPage(asset: asset, title: entry.album)),
+    );
   }
 
   Future<void> _allowAgain(ExclusionEntry entry) async {
@@ -139,13 +215,7 @@ class _ExcludedPhotosPageState extends ConsumerState<ExcludedPhotosPage> {
                     tooltip: 'Allow backup again',
                     onPressed: () => unawaited(_allowAgain(entry)),
                   ),
-                  onTap: asset == null
-                      ? null
-                      : () => unawaited(
-                          Navigator.of(context, rootNavigator: true).push(
-                            MaterialPageRoute<void>(builder: (_) => _LocalPhotoPage(asset: asset, title: entry.album)),
-                          ),
-                        ),
+                  onTap: asset == null ? null : () => unawaited(_open(asset, entry)),
                 );
               },
             ),

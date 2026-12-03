@@ -27,6 +27,7 @@ class ActionColumnButton extends ActionWidget {
   @override
   Widget builder(BuildContext context, WidgetRef ref, ActionItem action) => ImmichColumnButton(
     icon: action.icon,
+    iconWidget: action.iconWidget, // FORK(smart-delete)
     label: action.label,
     onPressed: action.onAction,
     onLongPress: action.onSecondaryAction,

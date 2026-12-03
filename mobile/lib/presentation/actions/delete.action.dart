@@ -3,6 +3,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
+import 'package:immich_mobile/fork/smart_delete/smart_delete_action.dart'; // FORK(smart-delete)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
 import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
@@ -55,6 +56,20 @@ class DeleteAction extends AssetActionBuilder {
     final trash = ref.watch(_stateProvider(source).select((state) => state?.trash));
     if (trash == null) {
       return null;
+    }
+
+    // FORK(smart-delete): icon and behaviour depend on where the photo lives (server, device or both)
+    final smart = forkSmartDeleteItem(
+      context,
+      ref,
+      source,
+      trash: trash,
+      label: context.t.trash,
+      cleanupLocal: (c, r, localIds, {bool isLocalOnly = false}) =>
+          _cleanupLocalAssets(c, r, localIds, isLocalOnly: isLocalOnly),
+    );
+    if (smart != null) {
+      return smart;
     }
 
     return .new(

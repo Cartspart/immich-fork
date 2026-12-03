@@ -15,7 +15,16 @@ class ActionItem {
   final FutureOr<void> Function() onAction;
   final FutureOr<void> Function()? onSecondaryAction;
 
-  const ActionItem({required this.icon, required this.label, required this.onAction, this.onSecondaryAction});
+  /// FORK(smart-delete): optional replacement for [icon] (a trash can with a small cloud or phone badge)
+  final Widget? iconWidget;
+
+  const ActionItem({
+    required this.icon,
+    required this.label,
+    required this.onAction,
+    this.onSecondaryAction,
+    this.iconWidget,
+  });
 }
 
 abstract class ActionBuilder {
