@@ -48,15 +48,30 @@ class AlbumSorterPrefs {
   /// Album ids in the order the user arranged the grid. Albums not listed here are new and shown first.
   final List<String> albumOrder;
 
-  const AlbumSorterPrefs({this.field = SorterOrderField.taken, this.ascending = false, this.albumOrder = const []});
+  /// Album tiles per row in the sorting grid (3 to 5).
+  final int gridColumns;
 
-  AlbumSorterPrefs copyWith({SorterOrderField? field, bool? ascending, List<String>? albumOrder}) => AlbumSorterPrefs(
-    field: field ?? this.field,
-    ascending: ascending ?? this.ascending,
-    albumOrder: albumOrder ?? this.albumOrder,
-  );
+  const AlbumSorterPrefs({
+    this.field = SorterOrderField.taken,
+    this.ascending = false,
+    this.albumOrder = const [],
+    this.gridColumns = 3,
+  });
 
-  Map<String, Object> toJson() => {'field': field.name, 'ascending': ascending, 'albumOrder': albumOrder};
+  AlbumSorterPrefs copyWith({SorterOrderField? field, bool? ascending, List<String>? albumOrder, int? gridColumns}) =>
+      AlbumSorterPrefs(
+        field: field ?? this.field,
+        ascending: ascending ?? this.ascending,
+        albumOrder: albumOrder ?? this.albumOrder,
+        gridColumns: gridColumns ?? this.gridColumns,
+      );
+
+  Map<String, Object> toJson() => {
+    'field': field.name,
+    'ascending': ascending,
+    'albumOrder': albumOrder,
+    'gridColumns': gridColumns,
+  };
 
   /// Tolerant of missing or corrupt data: anything unreadable falls back to the default for that value.
   factory AlbumSorterPrefs.fromJson(Object? json) {
@@ -69,6 +84,7 @@ class AlbumSorterPrefs {
       field: field,
       ascending: json['ascending'] == true,
       albumOrder: order is List ? order.whereType<String>().toList() : const [],
+      gridColumns: json['gridColumns'] is int ? (json['gridColumns'] as int).clamp(3, 5) : 3,
     );
   }
 }

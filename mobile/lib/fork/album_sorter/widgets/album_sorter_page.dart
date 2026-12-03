@@ -10,6 +10,9 @@ import 'package:immich_mobile/fork/album_sorter/data/app_album_sorter_ops.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/album_sorter_logic.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/sorter_session.dart';
 import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
+import 'package:immich_mobile/fork/album_sorter/widgets/zoomable_photo.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/video_viewer.widget.dart';
+import 'package:immich_mobile/providers/asset_viewer/video_player_provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/full_image.widget.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
@@ -38,6 +41,8 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
   Widget? _carousel;
   bool _wasDone = false;
   bool _reorder = false;
+  int _columns = 3;
+  final ValueNotifier<bool> _zoomed = ValueNotifier(false);
 
   final GlobalKey _gridKey = GlobalKey();
   final ScrollController _gridScroll = ScrollController();
@@ -59,6 +64,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
       // Work with the albums already in the app.
     }
     final prefs = await AlbumSorterStore(ref.read(driftProvider)).load();
+    _columns = prefs.gridColumns;
     final startId = widget.config.startAssetId;
     final start = startId == null ? 0 : max(0, ids.indexOf(startId));
     final session = SorterSession(
@@ -80,6 +86,14 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
     session.addListener(_onSession);
     _session = session;
     return session;
+  }
+
+  /// Cycles the grid between 3, 4 and 5 albums per row and remembers the choice.
+  void _cycleColumns() {
+    setState(() => _columns = _columns >= 5 ? 3 : _columns + 1);
+    final columns = _columns;
+    final store = AlbumSorterStore(ref.read(driftProvider));
+    unawaited(store.load().then((p) => store.save(p.copyWith(gridColumns: columns))).catchError((Object _) {}));
   }
 
   void _showError(String message) {
@@ -113,6 +127,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
   void dispose() {
     _autoScroll?.cancel();
     _gridScroll.dispose();
+    _zoomed.dispose();
     _session?.removeListener(_onSession);
     _session?.dispose();
     _page?.dispose();
@@ -183,6 +198,11 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
           else ...[
             IconButton(icon: const Icon(Icons.undo_rounded), tooltip: 'Undo', onPressed: s.canUndo ? s.undo : null),
             IconButton(
+              icon: Icon(_columns == 3 ? Icons.grid_view_rounded : _columns == 4 ? Icons.apps_rounded : Icons.view_comfy_rounded),
+              tooltip: 'Albums per row: $_columns',
+              onPressed: _cycleColumns,
+            ),
+            IconButton(
               icon: const Icon(Icons.swap_vert_rounded),
               tooltip: 'Reorder albums',
               onPressed: s.isDone ? null : () => setState(() => _reorder = true),
@@ -207,8 +227,11 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
     final page = _page!;
     return Stack(
       children: [
-        PageView.builder(
+        ValueListenableBuilder<bool>(
+          valueListenable: _zoomed,
+          builder: (context, zoomed, _) => PageView.builder(
           controller: page,
+          physics: zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
           itemCount: session.total,
           onPageChanged: session.goTo,
           itemBuilder: (context, i) => AnimatedBuilder(
@@ -222,9 +245,10 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-              child: _SorterPhoto(assetId: session.ids[i], session: session),
+              child: _SorterPhoto(index: i, session: session, zoomed: _zoomed),
             ),
           ),
+        ),
         ),
         Positioned(
           top: 16,
@@ -259,22 +283,13 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
     final specials = _reorder
         ? const <Widget>[]
         : <Widget>[
-            _ActionTile(icon: Icons.add_rounded, label: 'New album', onTap: () => _newAlbum(s)),
-            _ActionTile(
-              icon: Icons.skip_next_rounded,
-              label: 'Skip',
-              onTap: multi
-                  ? null
-                  : () {
-                      unawaited(HapticFeedback.selectionClick());
-                      s.skip();
-                    },
-            ),
+            _ActionTile(icon: Icons.add_rounded, label: 'New album', compact: _columns, onTap: () => _newAlbum(s)),
             if (s.trashEnabled)
               _ActionTile(
                 icon: Icons.delete_outline_rounded,
                 label: 'Trash',
                 color: scheme.error,
+                compact: _columns,
                 onTap: multi
                     ? null
                     : () {
@@ -282,17 +297,28 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
                         s.trash();
                       },
               ),
+            _ActionTile(
+              icon: Icons.skip_next_rounded,
+              label: 'Skip',
+              compact: _columns,
+              onTap: multi
+                  ? null
+                  : () {
+                      unawaited(HapticFeedback.selectionClick());
+                      s.skip();
+                    },
+            ),
           ];
 
     return GridView.builder(
       key: _gridKey,
       controller: _gridScroll,
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: 1.15,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: _columns,
+        mainAxisSpacing: _columns == 3 ? 8 : 6,
+        crossAxisSpacing: _columns == 3 ? 8 : 6,
+        childAspectRatio: _columns == 3 ? 1.15 : 1,
       ),
       itemCount: specials.length + albums.length,
       itemBuilder: (context, i) {
@@ -304,6 +330,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
         final tile = _AlbumTile(
           key: ValueKey(album.id),
           album: album,
+          compact: _columns,
           selected: selected.contains(album.id),
           onTap: _reorder
               ? null
@@ -389,54 +416,158 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
 
 // ---------------------------------------------------------------------- carousel pieces
 
-/// One photo in the carousel, with small pictures of the albums it is already in in its top-right corner.
-class _SorterPhoto extends ConsumerWidget {
-  final String assetId;
+/// One photo in the carousel: pinch or double-tap to zoom, tap the play button on videos to play them in place, with
+/// small pictures of the albums it is already in in the top-right corner and a red bin when it is marked for trashing.
+class _SorterPhoto extends ConsumerStatefulWidget {
+  final int index;
   final SorterSession session;
+  final ValueNotifier<bool> zoomed;
 
-  const _SorterPhoto({required this.assetId, required this.session});
+  const _SorterPhoto({required this.index, required this.session, required this.zoomed});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SorterPhoto> createState() => _SorterPhotoState();
+}
+
+class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
+  bool _playing = false;
+
+  String get _assetId => widget.session.ids[widget.index];
+
+  @override
+  Widget build(BuildContext context) {
+    final assetId = _assetId;
+    final session = widget.session;
     final asset = ref.watch(sorterAssetProvider(assetId)).valueOrNull;
     final scheme = Theme.of(context).colorScheme;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = Size(constraints.maxWidth, constraints.maxHeight);
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              ColoredBox(color: scheme.surfaceContainerHighest),
-              if (asset != null) Center(child: FullImage(asset, size: size, fit: BoxFit.contain)),
-              if (asset != null && asset.type == AssetType.video)
-                const Center(child: Icon(Icons.play_circle_outline_rounded, size: 56, color: Colors.white70)),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: ListenableBuilder(listenable: session, builder: (context, _) => _AlbumBadges(session: session, assetId: assetId)),
-              ),
-              if (asset != null)
-                Positioned(
-                  left: 12,
-                  bottom: 10,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      child: Text(
-                        DateFormat.yMMMd().format(asset.createdAt.toLocal()),
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final active = session.index == widget.index;
+        final trashed = session.isTrashed(assetId);
+        if (!active && _playing) {
+          _playing = false; // swiped away: the player is removed, which stops it
+        }
+        final isVideo = asset != null && asset.type == AssetType.video;
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final size = Size(constraints.maxWidth, constraints.maxHeight);
+            final image = asset == null ? const SizedBox.shrink() : Center(child: FullImage(asset, size: size, fit: BoxFit.contain));
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(color: scheme.surfaceContainerHighest),
+                  if (asset != null && _playing)
+                    _InlineVideo(asset: asset, image: image, isCurrent: active)
+                  else if (asset != null)
+                    ZoomablePhoto(
+                      active: active,
+                      onZoomChanged: (z) {
+                        if (active || !z) {
+                          widget.zoomed.value = z;
+                        }
+                      },
+                      child: image,
+                    ),
+                  if (isVideo && !_playing)
+                    Center(
+                      child: IconButton.filled(
+                        iconSize: 40,
+                        style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        tooltip: 'Play video',
+                        onPressed: () => setState(() => _playing = true),
                       ),
                     ),
-                  ),
-                ),
-            ],
-          ),
+                  if (isVideo && _playing)
+                    Positioned(
+                      left: 8,
+                      top: 8,
+                      child: IconButton(
+                        style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+                        icon: const Icon(Icons.close_rounded),
+                        tooltip: 'Stop video',
+                        onPressed: () => setState(() => _playing = false),
+                      ),
+                    ),
+                  if (trashed) IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: 0.5))),
+                  Positioned(top: 10, right: 10, child: _AlbumBadges(session: session, assetId: assetId)),
+                  if (trashed)
+                    Center(
+                      child: Tooltip(
+                        message: 'Tap to take it out of the trash',
+                        child: Material(
+                          color: Colors.red,
+                          shape: const CircleBorder(),
+                          elevation: 6,
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () {
+                              unawaited(HapticFeedback.mediumImpact());
+                              session.untrash(assetId);
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.all(22),
+                              child: Icon(Icons.delete_rounded, size: 52, color: Colors.white),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (asset != null)
+                    Positioned(
+                      left: 12,
+                      bottom: 10,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            child: Text(
+                              DateFormat.yMMMd().format(asset.createdAt.toLocal()),
+                              style: const TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
         );
       },
+    );
+  }
+}
+
+/// The upstream video player, with a tap to pause/resume and a play button while paused.
+class _InlineVideo extends ConsumerWidget {
+  final BaseAsset asset;
+  final Widget image;
+  final bool isCurrent;
+
+  const _InlineVideo({required this.asset, required this.image, required this.isCurrent});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(videoPlayerProvider(asset.id).select((v) => v.status));
+    final notifier = ref.read(videoPlayerProvider(asset.id).notifier);
+    final playing = status == VideoPlaybackStatus.playing || status == VideoPlaybackStatus.buffering;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => unawaited(playing ? notifier.pause() : notifier.play()),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          NativeVideoViewer(asset: asset, image: image, isCurrent: isCurrent, loopOverride: false),
+          if (!playing)
+            const Center(child: Icon(Icons.play_circle_fill_rounded, size: 64, color: Colors.white70)),
+        ],
+      ),
     );
   }
 }
@@ -558,8 +689,16 @@ class _AlbumTile extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final int compact;
 
-  const _AlbumTile({super.key, required this.album, required this.selected, this.onTap, this.onLongPress});
+  const _AlbumTile({
+    super.key,
+    required this.album,
+    required this.selected,
+    this.compact = 3,
+    this.onTap,
+    this.onLongPress,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -592,7 +731,7 @@ class _AlbumTile extends StatelessWidget {
                 album.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                style: TextStyle(color: Colors.white, fontSize: compact == 3 ? 12 : compact == 4 ? 10.5 : 9.5, fontWeight: FontWeight.w600),
               ),
             ),
             if (selected) ...[
@@ -601,9 +740,9 @@ class _AlbumTile extends StatelessWidget {
                 top: 5,
                 right: 5,
                 child: CircleAvatar(
-                  radius: 11,
+                  radius: compact == 3 ? 11 : 9,
                   backgroundColor: scheme.primary,
-                  child: Icon(Icons.check_rounded, size: 15, color: scheme.onPrimary),
+                  child: Icon(Icons.check_rounded, size: compact == 3 ? 15 : 12, color: scheme.onPrimary),
                 ),
               ),
             ],
@@ -619,8 +758,9 @@ class _ActionTile extends StatelessWidget {
   final String label;
   final Color? color;
   final VoidCallback? onTap;
+  final int compact;
 
-  const _ActionTile({required this.icon, required this.label, this.color, this.onTap});
+  const _ActionTile({required this.icon, required this.label, this.color, this.compact = 3, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -635,9 +775,9 @@ class _ActionTile extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 30, color: tint),
+            Icon(icon, size: compact == 3 ? 30 : compact == 4 ? 26 : 22, color: tint),
             const SizedBox(height: 4),
-            Text(label, style: TextStyle(color: tint, fontWeight: FontWeight.w600, fontSize: 12)),
+            Text(label, style: TextStyle(color: tint, fontWeight: FontWeight.w600, fontSize: compact == 3 ? 12 : compact == 4 ? 10.5 : 9.5)),
           ],
         ),
       ),

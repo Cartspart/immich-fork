@@ -232,4 +232,31 @@ void main() {
     final s = await session(start: 2);
     expect(s.currentId, 'p3');
   });
+
+  test('a trashed photo is marked, album taps are refused on it, and untrash restores it', () async {
+    final s = await session();
+    s.trash();
+    await settle();
+    expect(s.isTrashed('p1'), isTrue);
+    s.goTo(0);
+    await s.tapAlbum('cats');
+    await settle();
+    expect(ops.calls, ['trash p1']);
+    s.untrash('p1');
+    await settle();
+    expect(s.isTrashed('p1'), isFalse);
+    expect(s.canUndo, isFalse);
+    expect(ops.calls, ['trash p1', 'restore p1']);
+    await s.tapAlbum('cats');
+    await settle();
+    expect(ops.calls.last, 'add cats p1');
+  });
+
+  test('undo clears the trashed mark', () async {
+    final s = await session();
+    s.trash();
+    s.undo();
+    await settle();
+    expect(s.isTrashed('p1'), isFalse);
+  });
 }

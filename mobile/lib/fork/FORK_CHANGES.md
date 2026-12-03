@@ -200,7 +200,13 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
    - **long press** an album: multi-select mode (ticks the albums the photo is already in); tap albums to tick/untick, then
      the check mark applies all changes and moves on (the X cancels).
    - first tiles: **New album** (asks for a name, creates it with the photo, adds its tile; while multi-selecting it is just
-     ticked), **Skip**, **Trash** (Immich's trash, never a permanent delete; hidden if the server has no trash).
+     ticked), **Trash** (Immich's trash, never a permanent delete; hidden if the server has no trash) and **Skip** (rightmost).
+   - **trashed photos** are dimmed with a big red bin on them; tapping the bin takes the photo out of the trash again. Album
+     taps are ignored on a trashed photo until it is restored.
+   - **grid size** button (app bar): cycles 3 / 4 / 5 albums per row, remembered (`gridColumns` pref).
+   - **zoom:** pinch or double-tap a photo to zoom and pan (`widgets/zoomable_photo.dart`); swiping between photos is paused
+     while zoomed. **Videos:** tap the play button to play in place with upstream's `NativeVideoViewer` (tap to pause/resume,
+     X to stop); swiping away stops it. If your "autoplay videos" setting is off, tap play once more once it has loaded.
    - **reorder** (arrows icon in the app bar): long press a tile and drag; dragging near the top/bottom edge scrolls the grid.
      The arrangement is saved; albums you have never arranged (new ones) show first.
    - **undo** (app bar) reverts the last decision (albums, or restores from trash) and goes back to that photo.
@@ -215,13 +221,15 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
 - `data/album_sorter_sql.dart`: ids of the photos in order (same filters as the Photos tab) and album membership.
   `data/app_album_sorter_ops.dart` implements the ops with the app's own services (album notifier, `RemoteAlbumService.removeAssets`,
   `AssetService.trash/restoreTrash`), so the rest of the app stays in step.
-- Prefs (order, direction, album arrangement): one JSON row in the `settings` table, key `fork.album_sorter.prefs`.
+- Prefs (order, direction, album arrangement, grid columns): one JSON row in the `settings` table, key `fork.album_sorter.prefs`.
 - Screens are opened with a plain `MaterialPageRoute` on the root navigator: no new auto_route route, no codegen.
 
 ### Upstream hook points
 | File | Change |
 |---|---|
 | `presentation/pages/album.page.dart` | one `IconButton` in the app bar `actions` calling `openAlbumSorter(context)` + 1 import |
+
+(The sorter also reuses, unchanged, upstream's `NativeVideoViewer` and `videoPlayerProvider`.)
 
 ### Tests
 `test/fork/album_sorter/album_sorter_logic_test.dart`, `sorter_session_test.dart`.

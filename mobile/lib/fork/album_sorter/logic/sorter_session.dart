@@ -74,6 +74,7 @@ class SorterSession extends ChangeNotifier {
   bool _multi = false;
   Set<String> _pending = {};
   final List<_Undo> _undo = [];
+  final Set<String> _trashed = {};
   int _sorted = 0;
   String? _flash;
   int _flashSerial = 0;
@@ -88,6 +89,9 @@ class SorterSession extends ChangeNotifier {
   String? get currentId => isDone ? null : ids[_index];
   bool get multiSelect => _multi;
   bool get canUndo => _undo.isNotEmpty;
+
+  /// Whether [assetId] was moved to the trash in this session (and not restored since).
+  bool isTrashed(String assetId) => _trashed.contains(assetId);
 
   /// Photos that were put in an album or trashed (skips do not count).
   int get sortedCount => _sorted;
@@ -136,6 +140,11 @@ class SorterSession extends ChangeNotifier {
     if (id == null) {
       return;
     }
+    if (_trashed.contains(id)) {
+      _setFlash('In the trash: tap the bin to restore');
+      _changed();
+      return;
+    }
     await _ensureLoaded(id);
     if (id != currentId) {
       return; // swiped away while loading
@@ -155,6 +164,11 @@ class SorterSession extends ChangeNotifier {
   Future<void> longPressAlbum(String albumId) async {
     final id = currentId;
     if (id == null) {
+      return;
+    }
+    if (_trashed.contains(id)) {
+      _setFlash('In the trash: tap the bin to restore');
+      _changed();
       return;
     }
     await _ensureLoaded(id);
@@ -266,11 +280,30 @@ class SorterSession extends ChangeNotifier {
     if (id == null || !trashEnabled) {
       return;
     }
+    if (_trashed.contains(id)) {
+      return;
+    }
     _undo.add(_Undo(index: _index, assetId: id, trashed: true));
-    _send(() => ops.trash(id), revert: () {}, failure: "Couldn't move the photo to the trash");
+    _trashed.add(id);
+    _send(() => ops.trash(id), revert: () => _trashed.remove(id), failure: "Couldn't move the photo to the trash");
     _sorted++;
     _setFlash('Moved to trash');
     _advance();
+  }
+
+  /// Takes a photo marked as trashed back out of the trash (tapping the red bin on it).
+  void untrash(String assetId) {
+    if (!_trashed.remove(assetId)) {
+      return;
+    }
+    final at = _undo.lastIndexWhere((u) => u.assetId == assetId && u.trashed);
+    if (at >= 0) {
+      _undo.removeAt(at);
+    }
+    _sorted = max(0, _sorted - 1);
+    _setFlash('Restored from trash');
+    _send(() => ops.restore(assetId), revert: () => _trashed.add(assetId), failure: "Couldn't restore the photo");
+    _changed();
   }
 
   /// Reverts the last decision and goes back to that photo.
@@ -292,6 +325,7 @@ class SorterSession extends ChangeNotifier {
       _send(() => ops.addToAlbum(albumId, entry.assetId), revert: () {}, failure: "Couldn't undo the album change");
     }
     if (entry.trashed) {
+      _trashed.remove(entry.assetId);
       _send(() => ops.restore(entry.assetId), revert: () {}, failure: "Couldn't restore the photo from the trash");
     }
     if (entry.added.isNotEmpty || entry.trashed) {
