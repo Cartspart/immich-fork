@@ -1,0 +1,1163 @@
+From 6cecbc94fca7415f183197d9566101a601d794ca Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Thu, 3 Dec 2026 19:04:02 +0000
+Subject: [PATCH] fork(backup-exclusions): per-photo do-not-back-up list
+ mirrored to a hidden server album, trash dialog, excluded photos screen
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../services/background_worker.service.dart   |   2 +
+ mobile/lib/fork/FORK_CHANGES.md               |  30 +++
+ .../data/backup_exclusion_service.dart        | 166 ++++++++++++++++
+ .../data/backup_exclusion_sql.dart            | 105 ++++++++++
+ .../data/backup_exclusion_store.dart          |  37 ++++
+ .../logic/exclusion_logic.dart                |  37 ++++
+ .../model/backup_exclusion_models.dart        | 110 +++++++++++
+ .../widgets/empty_trash_dialog.dart           | 134 +++++++++++++
+ .../widgets/excluded_photos_page.dart         | 180 ++++++++++++++++++
+ .../repositories/backup.repository.dart       |  18 +-
+ .../repositories/remote_album.repository.dart |   3 +
+ mobile/lib/pages/backup/backup.page.dart      |   2 +
+ mobile/lib/presentation/pages/trash.page.dart |  23 ++-
+ .../lib/providers/backup/backup.provider.dart |  14 +-
+ .../exclusion_logic_test.dart                 |  50 +++++
+ 15 files changed, 900 insertions(+), 11 deletions(-)
+ create mode 100644 mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart
+ create mode 100644 mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart
+ create mode 100644 mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart
+ create mode 100644 mobile/lib/fork/backup_exclusions/logic/exclusion_logic.dart
+ create mode 100644 mobile/lib/fork/backup_exclusions/model/backup_exclusion_models.dart
+ create mode 100644 mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart
+ create mode 100644 mobile/lib/fork/backup_exclusions/widgets/excluded_photos_page.dart
+ create mode 100644 mobile/test/fork/backup_exclusions/exclusion_logic_test.dart
+
+diff --git a/mobile/lib/domain/services/background_worker.service.dart b/mobile/lib/domain/services/background_worker.service.dart
+index 2980597..06f6279 100644
+--- a/mobile/lib/domain/services/background_worker.service.dart
++++ b/mobile/lib/domain/services/background_worker.service.dart
+@@ -1,6 +1,7 @@
+ import 'dart:async';
+ import 'dart:ui';
+ 
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
+ import 'package:background_downloader/background_downloader.dart';
+ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+@@ -297,6 +298,7 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
+         return false;
+       }
+ 
++      await _ref?.read(backupExclusionServiceProvider).ensureInitialized(); // FORK(backup-exclusions)
+       final uploadService = _ref?.read(foregroundUploadServiceProvider);
+       var failed = 0;
+       await uploadService?.uploadCandidates(
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index bb30500..f85e1a0 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -247,6 +247,36 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
+ ### Tests
+ `test/fork/album_sorter/album_sorter_logic_test.dart`, `sorter_session_test.dart`.
+ 
++## Backup exclusions ("do not back up" list)
++
++Keeps chosen phone photos from being backed up, even though they are in a backed-up album. Code: `mobile/lib/fork/backup_exclusions/`.
++
++- **The list** holds, per photo, only: the file checksum, the date it was added and the phone album name (display only). It lives
++  in the `settings` table (`fork.backup_exclusions`) and is what the backup queries read (local database only, no network).
++- **Server copy:** mirrored into the description of a hidden server album named `Not backed up list (do not delete)` using
++  existing album endpoints (no server change). Network use: one `GET /albums` per install to read it (backups stay paused
++  until that has happened, so a reinstall cannot upload excluded photos), and one `PATCH` per batch of changes (3 s debounce,
++  retried later if it fails). Nothing during normal backups.
++- **Hidden album:** filtered out of `RemoteAlbumRepository.getAll`, so it is not listed anywhere in the app.
++- **Empty trash:** if trashed server photos still exist on the phone in a backed-up album (and not in an excluded one), the
++  dialog shows them in a scrollable list with an "Exclude from backup" switch (on by default). They are added to the list
++  before the trash is emptied.
++- **Backup screen:** an "Excluded photos" row opens the list (thumbnail, album, date added, tap to view the phone copy, button to
++  allow backup again). Opening it also removes entries whose photo is no longer on the phone, but only when every phone
++  photo has been hashed and the library is not empty.
++- Editing a photo changes its checksum, so an edited copy is no longer excluded.
++
++Hooks in upstream files:
++
++| File | Hook |
++|---|---|
++| `infrastructure/repositories/backup.repository.dart` | `getCandidates` returns nothing until the list was initialised and skips excluded checksums; `getAllCounts` skips them too (`json_each(?4)`) |
++| `infrastructure/repositories/remote_album.repository.dart` | `getAll` hides the list album |
++| `providers/backup/backup.provider.dart` | `ensureInitialized` before foreground backup and before the iOS background sequence |
++| `domain/services/background_worker.service.dart` | `ensureInitialized` before the Android background backup |
++| `presentation/pages/trash.page.dart` | "Empty trash" tries the fork dialog first |
++| `pages/backup/backup.page.dart` | one `ExcludedPhotosTile` row |
++
+ ## Updating to a new upstream version
+ 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
+ 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
+diff --git a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart
+new file mode 100644
+index 0000000..60d0a06
+--- /dev/null
++++ b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart
+@@ -0,0 +1,166 @@
++import 'dart:async';
++
++import 'package:hooks_riverpod/hooks_riverpod.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_store.dart';
++import 'package:immich_mobile/fork/backup_exclusions/logic/exclusion_logic.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/providers/api.provider.dart';
++import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
++import 'package:immich_mobile/providers/user.provider.dart';
++import 'package:immich_mobile/repositories/album_api_repository.dart';
++import 'package:logging/logging.dart';
++// ignore: import_rule_openapi
++import 'package:openapi/api.dart' show AlbumResponseDto;
++
++final backupExclusionServiceProvider = Provider((ref) => BackupExclusionService(ref));
++
++/// Owns the "do not back up" list.
++///
++/// The list is kept locally (and read by the backup queries straight from the local database, so deciding what to
++/// upload costs no network at all). A copy is mirrored to a hidden server album's description so the list survives
++/// the app data being wiped. Network use: one request per install to read that copy, and one request after each
++/// change (batched), never during normal backups.
++class BackupExclusionService {
++  final Ref _ref;
++  final Logger _log = Logger('BackupExclusionService');
++
++  Timer? _mirrorTimer;
++  Future<bool>? _initializing;
++  Future<void>? _mirroring;
++
++  BackupExclusionService(this._ref) {
++    _ref.onDispose(() => _mirrorTimer?.cancel());
++  }
++
++  BackupExclusionStore get _store => BackupExclusionStore(_ref.read(driftProvider));
++
++  Future<ExclusionState> load() => _store.load();
++
++  /// Reads the server copy once per install (merging it into the local list) and retries a pending mirror write.
++  /// Returns false if that could not be done (backups stay paused until it can, so a reinstall can never upload
++  /// photos that were excluded before).
++  Future<bool> ensureInitialized() {
++    return _initializing ??= _initialize().whenComplete(() => _initializing = null);
++  }
++
++  Future<bool> _initialize() async {
++    final state = await _store.load();
++    if (state.initialized) {
++      if (state.dirty) {
++        unawaited(_mirror());
++      }
++      return true;
++    }
++    try {
++      final found = await _findServerAlbum();
++      final serverEntries = found == null ? <ExclusionEntry>[] : decodeServerDescription(found.description);
++      final merged = mergeEntries(state.entries, serverEntries);
++      await _store.save(
++        state.copyWith(
++          initialized: true,
++          albumId: found?.id,
++          entries: merged,
++          // If this phone knows entries the server copy lacks, or the album is missing, write it back.
++          dirty: state.dirty || merged.length != serverEntries.length,
++        ),
++      );
++      if (merged.length != serverEntries.length) {
++        _scheduleMirror();
++      }
++      return true;
++    } catch (error, stack) {
++      _log.warning('Could not read the exclusion list from the server; backups wait until it can', error, stack);
++      return false;
++    }
++  }
++
++  Future<AlbumResponseDto?> _findServerAlbum() async {
++    final List<AlbumResponseDto> albums = (await _ref.read(apiServiceProvider).albumsApi.getAllAlbums()) ?? [];
++    for (final album in albums) {
++      if (album.albumName == kExclusionAlbumName) {
++        return album;
++      }
++    }
++    return null;
++  }
++
++  Future<void> add(Iterable<ExclusionEntry> entries) async {
++    final state = await _store.load();
++    final merged = mergeEntries(state.entries, entries.toList());
++    await _store.save(state.copyWith(entries: merged, dirty: true));
++    _scheduleMirror();
++  }
++
++  Future<void> remove(Set<String> checksums) async {
++    if (checksums.isEmpty) {
++      return;
++    }
++    final state = await _store.load();
++    await _store.save(state.copyWith(entries: withoutChecksums(state.entries, checksums), dirty: true));
++    _scheduleMirror();
++  }
++
++  /// Drops entries whose photo is no longer on the phone. Returns how many were removed.
++  Future<int> pruneMissing() async {
++    final state = await _store.load();
++    if (state.entries.isEmpty) {
++      return 0;
++    }
++    final sql = BackupExclusionSql(_ref.read(driftProvider));
++    final counts = await sql.deviceCounts();
++    final present = await sql.presentChecksums(state.checksums);
++    final stale = staleEntries(
++      state.entries,
++      presentChecksums: present,
++      unhashedCount: counts.unhashed,
++      localAssetCount: counts.total,
++    );
++    if (stale.isEmpty) {
++      return 0;
++    }
++    await remove({for (final e in stale) e.checksum});
++    return stale.length;
++  }
++
++  void _scheduleMirror() {
++    _mirrorTimer?.cancel();
++    _mirrorTimer = Timer(const Duration(seconds: 3), () => unawaited(_mirror()));
++  }
++
++  Future<void> _mirror() {
++    return _mirroring ??= _doMirror().whenComplete(() => _mirroring = null);
++  }
++
++  Future<void> _doMirror() async {
++    try {
++      final state = await _store.load();
++      if (!state.dirty || !state.initialized) {
++        return;
++      }
++      final user = _ref.read(currentUserProvider);
++      if (user == null) {
++        return;
++      }
++      final api = _ref.read(albumApiRepositoryProvider);
++      final description = encodeServerDescription(state.entries);
++      var albumId = state.albumId;
++      if (albumId == null) {
++        final created = await api.createDriftAlbum(kExclusionAlbumName, user, assetIds: const [], description: description);
++        albumId = created.id;
++      } else {
++        await api.updateAlbum(albumId, user, description: description);
++      }
++      // Entries may have changed while writing: only clear the flag if nothing new arrived.
++      final latest = await _store.load();
++      final unchanged = latest.entries.length == state.entries.length && latest.checksums.containsAll(state.checksums);
++      await _store.save(latest.copyWith(albumId: albumId, dirty: !unchanged));
++      if (!unchanged) {
++        _scheduleMirror();
++      }
++    } catch (error, stack) {
++      // Stays marked as pending and is retried the next time the app starts a backup or the list changes.
++      _log.warning('Could not write the exclusion list to the server', error, stack);
++    }
++  }
++}
+diff --git a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart
+new file mode 100644
+index 0000000..db1eab4
+--- /dev/null
++++ b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart
+@@ -0,0 +1,105 @@
++import 'dart:convert';
++
++import 'package:drift/drift.dart';
++import 'package:immich_mobile/data/db/main/database.dart';
++import 'package:immich_mobile/data/db/main/table/local/asset.dart';
++import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
++
++/// A photo in the server trash that also sits on the phone in an album that is backed up.
++class TrashedSyncedPhoto {
++  final String checksum;
++  final String name;
++  final String album;
++  final String? localId;
++
++  const TrashedSyncedPhoto({required this.checksum, required this.name, required this.album, this.localId});
++}
++
++/// Read-only queries on the local database (nothing here touches the network).
++class BackupExclusionSql {
++  final Drift _db;
++
++  const BackupExclusionSql(this._db);
++
++  /// Trashed server photos (owned by [userId]) whose phone copy is in a backed-up album and not in an excluded one.
++  /// One row per photo.
++  Future<List<TrashedSyncedPhoto>> trashedWithSyncedCopy(String userId) async {
++    final rows = await _db
++        .customSelect(
++          '''
++SELECT rae.checksum AS checksum, rae.name AS name, MIN(la.name) AS album, MIN(lae.id) AS local_id
++FROM remote_asset_entity rae
++JOIN local_asset_entity lae ON lae.checksum = rae.checksum
++JOIN local_album_asset_entity laa ON laa.asset_id = lae.id
++JOIN local_album_entity la ON la.id = laa.album_id
++WHERE rae.owner_id = ?1
++  AND rae.deleted_at IS NOT NULL
++  AND la.backup_selection = ?2
++  AND NOT EXISTS (
++    SELECT 1 FROM local_album_asset_entity x
++    JOIN local_album_entity xa ON xa.id = x.album_id
++    WHERE x.asset_id = lae.id AND xa.backup_selection = ?3
++  )
++GROUP BY rae.checksum
++ORDER BY rae.name COLLATE NOCASE
++''',
++          variables: [
++            Variable.withString(userId),
++            Variable.withInt(0), // BackupSelection.selected
++            Variable.withInt(2), // BackupSelection.excluded
++          ],
++        )
++        .get();
++    return [
++      for (final r in rows)
++        TrashedSyncedPhoto(
++          checksum: r.read<String>('checksum'),
++          name: r.read<String>('name'),
++          album: r.read<String>('album'),
++          localId: r.read<String?>('local_id'),
++        ),
++    ];
++  }
++
++  /// Which of [checksums] exist on the phone.
++  Future<Set<String>> presentChecksums(Iterable<String> checksums) async {
++    final list = checksums.toList();
++    if (list.isEmpty) {
++      return {};
++    }
++    final rows = await _db
++        .customSelect(
++          'SELECT DISTINCT checksum FROM local_asset_entity WHERE checksum IN (SELECT value FROM json_each(?1))',
++          variables: [Variable.withString(jsonEncode(list))],
++        )
++        .get();
++    return {for (final r in rows) r.read<String>('checksum')};
++  }
++
++  /// Number of phone photos not hashed yet, and the total number of phone photos.
++  Future<({int unhashed, int total})> deviceCounts() async {
++    final row = await _db
++        .customSelect(
++          'SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE checksum IS NULL) AS unhashed FROM local_asset_entity',
++        )
++        .getSingle();
++    return (unhashed: row.read<int>('unhashed'), total: row.read<int>('total'));
++  }
++
++  /// The phone photo for each of [checksums] (one per checksum).
++  Future<Map<String, LocalAsset>> localAssets(Iterable<String> checksums) async {
++    final list = checksums.toList();
++    if (list.isEmpty) {
++      return {};
++    }
++    final rows = await (_db.select(_db.localAssetEntity)..where((t) => t.checksum.isIn(list))).get();
++    final result = <String, LocalAsset>{};
++    for (final row in rows) {
++      final checksum = row.checksum;
++      if (checksum != null) {
++        result.putIfAbsent(checksum, () => row.toDto());
++      }
++    }
++    return result;
++  }
++}
+diff --git a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart
+new file mode 100644
+index 0000000..0832236
+--- /dev/null
++++ b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart
+@@ -0,0 +1,37 @@
++import 'dart:convert';
++
++import 'package:drift/drift.dart';
++import 'package:immich_mobile/data/db/main/database.dart';
++import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++
++/// Keeps [ExclusionState] as one JSON row in the existing `settings` table (no migration; upstream ignores the key).
++class BackupExclusionStore {
++  static const String settingsKey = 'fork.backup_exclusions';
++
++  final Drift _db;
++
++  const BackupExclusionStore(this._db);
++
++  Future<ExclusionState> load() async {
++    try {
++      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
++      final raw = row?.value;
++      return raw == null ? const ExclusionState() : ExclusionState.fromJson(jsonDecode(raw));
++    } catch (_) {
++      return const ExclusionState();
++    }
++  }
++
++  Future<void> save(ExclusionState state) {
++    return _db
++        .into(_db.settingsEntity)
++        .insertOnConflictUpdate(
++          SettingsEntityCompanion.insert(
++            key: settingsKey,
++            value: Value(jsonEncode(state.toJson())),
++            updatedAt: Value(DateTime.now()),
++          ),
++        );
++  }
++}
+diff --git a/mobile/lib/fork/backup_exclusions/logic/exclusion_logic.dart b/mobile/lib/fork/backup_exclusions/logic/exclusion_logic.dart
+new file mode 100644
+index 0000000..634d5c9
+--- /dev/null
++++ b/mobile/lib/fork/backup_exclusions/logic/exclusion_logic.dart
+@@ -0,0 +1,37 @@
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++
++/// Union of two lists by checksum; for a photo in both, the earlier "added" date and a non-empty album name win.
++List<ExclusionEntry> mergeEntries(List<ExclusionEntry> a, List<ExclusionEntry> b) {
++  final byChecksum = <String, ExclusionEntry>{};
++  for (final e in [...a, ...b]) {
++    final old = byChecksum[e.checksum];
++    if (old == null) {
++      byChecksum[e.checksum] = e;
++    } else {
++      byChecksum[e.checksum] = ExclusionEntry(
++        checksum: e.checksum,
++        addedAt: e.addedAt.isBefore(old.addedAt) ? e.addedAt : old.addedAt,
++        album: old.album.isNotEmpty ? old.album : e.album,
++      );
++    }
++  }
++  return byChecksum.values.toList();
++}
++
++/// Entries without [checksums] removed.
++List<ExclusionEntry> withoutChecksums(List<ExclusionEntry> entries, Set<String> checksums) =>
++    entries.where((e) => !checksums.contains(e.checksum)).toList();
++
++/// The entries whose photo is no longer on the device. Returns nothing unless the device data can be trusted:
++/// every photo has been hashed and the device library is not empty (e.g. permission lost).
++List<ExclusionEntry> staleEntries(
++  List<ExclusionEntry> entries, {
++  required Set<String> presentChecksums,
++  required int unhashedCount,
++  required int localAssetCount,
++}) {
++  if (unhashedCount > 0 || localAssetCount == 0) {
++    return const [];
++  }
++  return entries.where((e) => !presentChecksums.contains(e.checksum)).toList();
++}
+diff --git a/mobile/lib/fork/backup_exclusions/model/backup_exclusion_models.dart b/mobile/lib/fork/backup_exclusions/model/backup_exclusion_models.dart
+new file mode 100644
+index 0000000..f5ec94c
+--- /dev/null
++++ b/mobile/lib/fork/backup_exclusions/model/backup_exclusion_models.dart
+@@ -0,0 +1,110 @@
++import 'dart:convert';
++
++/// Name of the hidden server album whose description mirrors the exclusion list. The app never shows this album.
++const String kExclusionAlbumName = 'Not backed up list (do not delete)';
++
++const String _descriptionHeader =
++    'Photo exclusion list written by the fork app (checksums only). Do not delete or edit this album.';
++
++/// One photo that must not be backed up automatically.
++class ExclusionEntry {
++  /// Checksum of the file (same value Immich uses to match a phone photo with a server photo).
++  final String checksum;
++  final DateTime addedAt;
++
++  /// Name of the phone album it was in when it was excluded (for display only).
++  final String album;
++
++  const ExclusionEntry({required this.checksum, required this.addedAt, this.album = ''});
++
++  Map<String, Object> toJson() => {'c': checksum, 't': addedAt.millisecondsSinceEpoch, 'a': album};
++
++  static ExclusionEntry? fromJson(Object? json) {
++    if (json is! Map) {
++      return null;
++    }
++    final c = json['c'];
++    if (c is! String || c.isEmpty) {
++      return null;
++    }
++    final t = json['t'];
++    final a = json['a'];
++    return ExclusionEntry(
++      checksum: c,
++      addedAt: DateTime.fromMillisecondsSinceEpoch(t is num ? t.toInt() : 0),
++      album: a is String ? a : '',
++    );
++  }
++}
++
++/// What is kept in the app's own settings table.
++class ExclusionState {
++  /// Whether the server copy of the list has been read at least once on this install.
++  final bool initialized;
++
++  /// Whether local changes still have to be written to the server copy.
++  final bool dirty;
++
++  /// Id of the hidden server album, once known.
++  final String? albumId;
++  final List<ExclusionEntry> entries;
++
++  const ExclusionState({this.initialized = false, this.dirty = false, this.albumId, this.entries = const []});
++
++  ExclusionState copyWith({
++    bool? initialized,
++    bool? dirty,
++    String? albumId,
++    List<ExclusionEntry>? entries,
++  }) => ExclusionState(
++    initialized: initialized ?? this.initialized,
++    dirty: dirty ?? this.dirty,
++    albumId: albumId ?? this.albumId,
++    entries: entries ?? this.entries,
++  );
++
++  Set<String> get checksums => {for (final e in entries) e.checksum};
++
++  Map<String, Object?> toJson() => {
++    'v': 1,
++    'initialized': initialized,
++    'dirty': dirty,
++    'albumId': albumId,
++    'items': [for (final e in entries) e.toJson()],
++  };
++
++  factory ExclusionState.fromJson(Object? json) {
++    if (json is! Map) {
++      return const ExclusionState();
++    }
++    final items = json['items'];
++    return ExclusionState(
++      initialized: json['initialized'] == true,
++      dirty: json['dirty'] == true,
++      albumId: json['albumId'] is String ? json['albumId'] as String : null,
++      entries: items is List ? items.map(ExclusionEntry.fromJson).whereType<ExclusionEntry>().toList() : const [],
++    );
++  }
++}
++
++/// The text stored in the hidden album's description.
++String encodeServerDescription(List<ExclusionEntry> entries) =>
++    '$_descriptionHeader\n${jsonEncode({'v': 1, 'items': [for (final e in entries) e.toJson()]})}';
++
++/// Reads a description written by [encodeServerDescription]; anything unreadable gives an empty list.
++List<ExclusionEntry> decodeServerDescription(String? description) {
++  if (description == null) {
++    return const [];
++  }
++  final start = description.indexOf('{');
++  if (start < 0) {
++    return const [];
++  }
++  try {
++    final json = jsonDecode(description.substring(start));
++    final items = json is Map ? json['items'] : null;
++    return items is List ? items.map(ExclusionEntry.fromJson).whereType<ExclusionEntry>().toList() : const [];
++  } catch (_) {
++    return const [];
++  }
++}
+diff --git a/mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart b/mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart
+new file mode 100644
+index 0000000..bb3c0b3
+--- /dev/null
++++ b/mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart
+@@ -0,0 +1,134 @@
++import 'dart:async';
++
++import 'package:flutter/material.dart';
++import 'package:hooks_riverpod/hooks_riverpod.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/generated/translations.g.dart';
++import 'package:immich_mobile/providers/infrastructure/action.provider.dart';
++import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
++import 'package:immich_mobile/providers/user.provider.dart';
++import 'package:immich_mobile/widgets/common/immich_toast.dart';
++
++/// "Empty trash" with the extra "Exclude from backup" choice.
++///
++/// Returns false when no trashed photo is also in a backed-up phone album, so the caller shows upstream's own dialog.
++Future<bool> showEmptyTrashWithExclusion(BuildContext context, WidgetRef ref) async {
++  final user = ref.read(currentUserProvider);
++  if (user == null) {
++    return false;
++  }
++  final db = ref.read(driftProvider);
++  final service = ref.read(backupExclusionServiceProvider);
++  final already = (await service.load()).checksums;
++  final photos = (await BackupExclusionSql(db).trashedWithSyncedCopy(user.id))
++      .where((p) => !already.contains(p.checksum))
++      .toList();
++  if (photos.isEmpty || !context.mounted) {
++    return false;
++  }
++
++  final exclude = await showDialog<bool?>(
++    context: context,
++    builder: (_) => _EmptyTrashDialog(photos: photos),
++  );
++  if (exclude == null) {
++    return true; // cancelled
++  }
++
++  // The exclusion is saved first, so a purge can never be followed by a re-upload.
++  if (exclude) {
++    await service.add([
++      for (final p in photos) ExclusionEntry(checksum: p.checksum, addedAt: DateTime.now(), album: p.album),
++    ]);
++  }
++  final result = await ref.read(actionProvider.notifier).emptyTrash(user.id);
++  if (context.mounted) {
++    ImmichToast.show(
++      context: context,
++      msg: result.success
++          ? context.t.assets_permanently_deleted_count(count: result.count)
++          : context.t.scaffold_body_error_occurred,
++      toastType: result.success ? ToastType.success : ToastType.error,
++    );
++  }
++  return true;
++}
++
++class _EmptyTrashDialog extends StatefulWidget {
++  final List<TrashedSyncedPhoto> photos;
++
++  const _EmptyTrashDialog({required this.photos});
++
++  @override
++  State<_EmptyTrashDialog> createState() => _EmptyTrashDialogState();
++}
++
++class _EmptyTrashDialogState extends State<_EmptyTrashDialog> {
++  bool _exclude = true;
++
++  @override
++  Widget build(BuildContext context) {
++    final photos = widget.photos;
++    final scheme = Theme.of(context).colorScheme;
++    return AlertDialog(
++      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(10))),
++      title: Text(context.t.empty_trash),
++      content: SizedBox(
++        width: double.maxFinite,
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            Text(context.t.empty_trash_confirmation),
++            const SizedBox(height: 12),
++            SwitchListTile(
++              contentPadding: EdgeInsets.zero,
++              title: const Text('Exclude from backup'),
++              value: _exclude,
++              onChanged: (v) => setState(() => _exclude = v),
++            ),
++            Text(
++              '${photos.length} of these ${photos.length == 1 ? 'photo is' : 'photos are'} still on this phone in an album '
++              'that is backed up. Once deleted from the server they would be uploaded again, unless they are excluded.',
++              style: Theme.of(context).textTheme.bodySmall,
++            ),
++            const SizedBox(height: 8),
++            Flexible(
++              child: ConstrainedBox(
++                constraints: const BoxConstraints(maxHeight: 200),
++                child: DecoratedBox(
++                  decoration: BoxDecoration(
++                    border: Border.all(color: scheme.outlineVariant),
++                    borderRadius: BorderRadius.circular(8),
++                  ),
++                  child: ListView.builder(
++                    shrinkWrap: true,
++                    itemCount: photos.length,
++                    itemBuilder: (context, i) => ListTile(
++                      dense: true,
++                      leading: const Icon(Icons.image_outlined),
++                      title: Text(photos[i].name, maxLines: 1, overflow: TextOverflow.ellipsis),
++                      subtitle: Text(photos[i].album, maxLines: 1, overflow: TextOverflow.ellipsis),
++                    ),
++                  ),
++                ),
++              ),
++            ),
++          ],
++        ),
++      ),
++      actions: [
++        TextButton(onPressed: () => Navigator.of(context).pop(null), child: Text(context.t.cancel)),
++        TextButton(
++          onPressed: () => Navigator.of(context).pop(_exclude),
++          child: Text(
++            context.t.delete_permanently,
++            style: TextStyle(color: scheme.error, fontWeight: FontWeight.bold),
++          ),
++        ),
++      ],
++    );
++  }
++}
+diff --git a/mobile/lib/fork/backup_exclusions/widgets/excluded_photos_page.dart b/mobile/lib/fork/backup_exclusions/widgets/excluded_photos_page.dart
+new file mode 100644
+index 0000000..d1a8bd3
+--- /dev/null
++++ b/mobile/lib/fork/backup_exclusions/widgets/excluded_photos_page.dart
+@@ -0,0 +1,180 @@
++import 'dart:async';
++
++import 'package:flutter/material.dart';
++import 'package:hooks_riverpod/hooks_riverpod.dart';
++import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/presentation/widgets/images/full_image.widget.dart';
++import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
++import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
++import 'package:intl/intl.dart';
++
++/// Opens the "Excluded photos" screen (root navigator, so no generated route is needed).
++Future<void> openExcludedPhotos(BuildContext context) =>
++    Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => const ExcludedPhotosPage()));
++
++/// A row for the backup screen that opens [ExcludedPhotosPage].
++class ExcludedPhotosTile extends ConsumerWidget {
++  const ExcludedPhotosTile({super.key});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    return ListTile(
++      contentPadding: EdgeInsets.zero,
++      leading: const Icon(Icons.cloud_off_outlined),
++      title: const Text('Excluded photos'),
++      subtitle: const Text('Photos kept on this phone and never backed up'),
++      trailing: const Icon(Icons.chevron_right_rounded),
++      onTap: () => unawaited(openExcludedPhotos(context)),
++    );
++  }
++}
++
++class ExcludedPhotosPage extends ConsumerStatefulWidget {
++  const ExcludedPhotosPage({super.key});
++
++  @override
++  ConsumerState<ExcludedPhotosPage> createState() => _ExcludedPhotosPageState();
++}
++
++class _ExcludedPhotosPageState extends ConsumerState<ExcludedPhotosPage> {
++  List<ExclusionEntry>? _entries;
++  Map<String, LocalAsset> _assets = {};
++  int _pruned = 0;
++
++  @override
++  void initState() {
++    super.initState();
++    unawaited(_load(prune: true));
++  }
++
++  Future<void> _load({bool prune = false}) async {
++    final service = ref.read(backupExclusionServiceProvider);
++    if (prune) {
++      try {
++        _pruned = await service.pruneMissing();
++      } catch (_) {
++        _pruned = 0;
++      }
++    }
++    final state = await service.load();
++    final entries = [...state.entries]..sort((a, b) => b.addedAt.compareTo(a.addedAt));
++    final assets = await BackupExclusionSql(ref.read(driftProvider)).localAssets(entries.map((e) => e.checksum));
++    if (!mounted) {
++      return;
++    }
++    setState(() {
++      _entries = entries;
++      _assets = assets;
++    });
++    if (_pruned > 0) {
++      ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(content: Text('Removed $_pruned ${_pruned == 1 ? 'entry' : 'entries'} for photos no longer on this phone')),
++      );
++      _pruned = 0;
++    }
++  }
++
++  Future<void> _allowAgain(ExclusionEntry entry) async {
++    final ok = await showDialog<bool>(
++      context: context,
++      builder: (context) => AlertDialog(
++        title: const Text('Allow backup again?'),
++        content: const Text('This photo will be uploaded the next time a backup runs, if its album is backed up.'),
++        actions: [
++          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
++          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Allow')),
++        ],
++      ),
++    );
++    if (ok != true) {
++      return;
++    }
++    await ref.read(backupExclusionServiceProvider).remove({entry.checksum});
++    await _load();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final entries = _entries;
++    return Scaffold(
++      appBar: AppBar(title: Text(entries == null ? 'Excluded photos' : 'Excluded photos (${entries.length})')),
++      body: entries == null
++          ? const Center(child: CircularProgressIndicator())
++          : entries.isEmpty
++          ? const Center(
++              child: Padding(
++                padding: EdgeInsets.all(24),
++                child: Text(
++                  'Nothing is excluded. When you empty the trash, photos that are still on this phone in a backed-up '
++                  'album can be added here so they are not uploaded again.',
++                  textAlign: TextAlign.center,
++                ),
++              ),
++            )
++          : ListView.builder(
++              itemCount: entries.length,
++              itemBuilder: (context, i) {
++                final entry = entries[i];
++                final asset = _assets[entry.checksum];
++                return ListTile(
++                  leading: SizedBox(
++                    width: 52,
++                    height: 52,
++                    child: ClipRRect(
++                      borderRadius: BorderRadius.circular(6),
++                      child: asset == null
++                          ? const ColoredBox(color: Colors.black12, child: Icon(Icons.image_not_supported_outlined))
++                          : Thumbnail.fromAsset(asset: asset),
++                    ),
++                  ),
++                  title: Text(entry.album.isEmpty ? 'Unknown album' : entry.album),
++                  subtitle: Text(
++                    'Excluded ${DateFormat.yMMMd().format(entry.addedAt)}${asset == null ? ' · not found on this phone' : ''}',
++                  ),
++                  trailing: IconButton(
++                    icon: const Icon(Icons.cloud_upload_outlined),
++                    tooltip: 'Allow backup again',
++                    onPressed: () => unawaited(_allowAgain(entry)),
++                  ),
++                  onTap: asset == null
++                      ? null
++                      : () => unawaited(
++                          Navigator.of(context, rootNavigator: true).push(
++                            MaterialPageRoute<void>(builder: (_) => _LocalPhotoPage(asset: asset, title: entry.album)),
++                          ),
++                        ),
++                );
++              },
++            ),
++    );
++  }
++}
++
++/// Shows a phone photo full screen. It never uploads anything.
++class _LocalPhotoPage extends StatelessWidget {
++  final LocalAsset asset;
++  final String title;
++
++  const _LocalPhotoPage({required this.asset, required this.title});
++
++  @override
++  Widget build(BuildContext context) {
++    return Scaffold(
++      backgroundColor: Colors.black,
++      appBar: AppBar(
++        backgroundColor: Colors.black,
++        foregroundColor: Colors.white,
++        title: Text(title.isEmpty ? 'Photo' : title),
++      ),
++      body: LayoutBuilder(
++        builder: (context, box) => InteractiveViewer(
++          maxScale: 5,
++          child: Center(child: FullImage(asset, size: Size(box.maxWidth, box.maxHeight), fit: BoxFit.contain)),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/mobile/lib/infrastructure/repositories/backup.repository.dart b/mobile/lib/infrastructure/repositories/backup.repository.dart
+index f0012b5..cae1d1a 100644
+--- a/mobile/lib/infrastructure/repositories/backup.repository.dart
++++ b/mobile/lib/infrastructure/repositories/backup.repository.dart
+@@ -1,4 +1,5 @@
+ import 'dart:async';
++import 'dart:convert'; // FORK(backup-exclusions)
+ 
+ import 'package:drift/drift.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+@@ -6,6 +7,7 @@ import 'package:immich_mobile/data/db/main/table/local/album_asset.drift.dart';
+ import 'package:immich_mobile/data/db/main/table/local/asset.dart';
+ import 'package:immich_mobile/domain/models/album/local_album.model.dart';
+ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_store.dart'; // FORK(backup-exclusions)
+ import 'package:immich_mobile/infrastructure/repositories/backup.repository.drift.dart';
+ 
+ @DriftAccessor()
+@@ -56,9 +58,11 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
+             INNER JOIN main.local_album_entity la on laa.album_id = la.id
+             WHERE laa.asset_id = lae.id
+                 AND la.backup_selection = ?3
+-        );
++        )
++        AND (lae.checksum IS NULL OR lae.checksum NOT IN (SELECT value FROM json_each(?4))); -- FORK(backup-exclusions)
+       ''';
+ 
++    final excludedJson = jsonEncode((await BackupExclusionStore(_db).load()).checksums.toList()); // FORK(backup-exclusions)
+     final row = await _db
+         .customSelect(
+           sql,
+@@ -66,6 +70,7 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
+             Variable.withString(userId),
+             Variable.withInt(BackupSelection.selected.index),
+             Variable.withInt(BackupSelection.excluded.index),
++            Variable.withString(excludedJson), // FORK(backup-exclusions)
+           ],
+           readsFrom: {_db.localAlbumAssetEntity, _db.localAlbumEntity, _db.localAssetEntity, _db.remoteAssetEntity},
+         )
+@@ -80,6 +85,14 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
+   }
+ 
+   Future<List<LocalAsset>> getCandidates(String userId, {bool onlyHashed = true}) async {
++    // FORK(backup-exclusions): photos on the "do not back up" list are never candidates. Until the server copy of the
++    // list has been read once on this install, nothing is uploaded (so a reinstall can't upload excluded photos).
++    final exclusions = await BackupExclusionStore(_db).load();
++    if (!exclusions.initialized) {
++      return [];
++    }
++    final excludedChecksums = exclusions.checksums.toList();
++
+     final selectedAlbumIds = _db.localAlbumEntity.selectOnly(distinct: true)
+       ..addColumns([_db.localAlbumEntity.id])
+       ..where(_db.localAlbumEntity.backupSelection.equalsValue(BackupSelection.selected));
+@@ -102,7 +115,8 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
+                   _db.remoteAssetEntity.checksum.equalsExp(lae.checksum) & _db.remoteAssetEntity.ownerId.equals(userId),
+                 ),
+             ) &
+-            lae.id.isNotInQuery(_getExcludedSubquery()),
++            lae.id.isNotInQuery(_getExcludedSubquery()) &
++            (excludedChecksums.isEmpty ? const Constant(true) : (lae.checksum.isNull() | lae.checksum.isNotIn(excludedChecksums))), // FORK(backup-exclusions)
+       )
+       ..orderBy([(localAsset) => OrderingTerm.desc(localAsset.createdAt)]);
+ 
+diff --git a/mobile/lib/infrastructure/repositories/remote_album.repository.dart b/mobile/lib/infrastructure/repositories/remote_album.repository.dart
+index 4779214..75823a6 100644
+--- a/mobile/lib/infrastructure/repositories/remote_album.repository.dart
++++ b/mobile/lib/infrastructure/repositories/remote_album.repository.dart
+@@ -2,6 +2,7 @@ import 'dart:async';
+ import 'dart:convert';
+ 
+ import 'package:drift/drift.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart'; // FORK(backup-exclusions)
+ import 'package:immich_mobile/constants/enums.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+ import 'package:immich_mobile/data/db/main/table/remote/album.drift.dart';
+@@ -54,6 +55,8 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
+         useColumns: false,
+       ),
+     ]);
++    // FORK(backup-exclusions): the hidden album that mirrors the "do not back up" list is never listed.
++    query.where(_db.remoteAlbumEntity.name.equals(kExclusionAlbumName).not());
+     query
+       ..addColumns([assetCount])
+       ..addColumns([_db.userEntity.name, _db.userEntity.id])
+diff --git a/mobile/lib/pages/backup/backup.page.dart b/mobile/lib/pages/backup/backup.page.dart
+index afc98e8..68af426 100644
+--- a/mobile/lib/pages/backup/backup.page.dart
++++ b/mobile/lib/pages/backup/backup.page.dart
+@@ -1,3 +1,4 @@
++import 'package:immich_mobile/fork/backup_exclusions/widgets/excluded_photos_page.dart'; // FORK(backup-exclusions)
+ import 'dart:async';
+ 
+ import 'package:auto_route/auto_route.dart';
+@@ -132,6 +133,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
+               children: [
+                 const SizedBox(height: 8),
+                 const _BackupAlbumSelectionCard(),
++                const ExcludedPhotosTile(), // FORK(backup-exclusions)
+                 if (selectedAlbum.isNotEmpty) ...[
+                   const _TotalCard(),
+                   const _BackupCard(),
+diff --git a/mobile/lib/presentation/pages/trash.page.dart b/mobile/lib/presentation/pages/trash.page.dart
+index 3c33994..2365e2e 100644
+--- a/mobile/lib/presentation/pages/trash.page.dart
++++ b/mobile/lib/presentation/pages/trash.page.dart
+@@ -2,6 +2,7 @@ import 'package:auto_route/auto_route.dart';
+ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/extensions/build_context_extensions.dart';
++import 'package:immich_mobile/fork/backup_exclusions/widgets/empty_trash_dialog.dart'; // FORK(backup-exclusions)
+ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
+ import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_services.dart'; // FORK(timeline-view)
+ import 'package:immich_mobile/fork/timeline_view/widgets/timeline_view_buttons.dart'; // FORK(timeline-view)
+@@ -114,14 +115,20 @@ class _TrashKebabMenu extends ConsumerWidget {
+         BaseActionButton(
+           label: context.t.empty_trash,
+           iconData: Icons.delete_forever_outlined,
+-          onPressed: () => _confirmAndRun(
+-            context,
+-            ref,
+-            title: context.t.empty_trash,
+-            content: context.t.empty_trash_confirmation,
+-            action: ref.read(actionProvider.notifier).emptyTrash,
+-            successMsg: (count) => context.t.assets_permanently_deleted_count(count: count),
+-          ),
++          onPressed: () async {
++            // FORK(backup-exclusions): offers "Exclude from backup" when trashed photos are still in synced phone albums
++            if (await showEmptyTrashWithExclusion(context, ref) || !context.mounted) {
++              return;
++            }
++            await _confirmAndRun(
++              context,
++              ref,
++              title: context.t.empty_trash,
++              content: context.t.empty_trash_confirmation,
++              action: ref.read(actionProvider.notifier).emptyTrash,
++              successMsg: (count) => context.t.assets_permanently_deleted_count(count: count),
++            );
++          },
+           menuItem: true,
+         ),
+         BaseActionButton(
+diff --git a/mobile/lib/providers/backup/backup.provider.dart b/mobile/lib/providers/backup/backup.provider.dart
+index 367f400..50175ef 100644
+--- a/mobile/lib/providers/backup/backup.provider.dart
++++ b/mobile/lib/providers/backup/backup.provider.dart
+@@ -1,5 +1,7 @@
+ import 'dart:async';
+ 
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
++
+ import 'package:flutter/foundation.dart';
+ import 'package:freezed_annotation/freezed_annotation.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+@@ -54,11 +56,17 @@ final backupProvider = StateNotifierProvider<BackupNotifier, BackupState>((ref)
+     ref.watch(foregroundUploadServiceProvider),
+     ref.watch(backgroundUploadServiceProvider),
+     UploadSpeedManager(),
++    () => ref.read(backupExclusionServiceProvider).ensureInitialized(), // FORK(backup-exclusions)
+   );
+ });
+ 
+ class BackupNotifier extends StateNotifier<BackupState> {
+-  BackupNotifier(this._foregroundUploadService, this._backgroundUploadService, this._uploadSpeedManager)
++  BackupNotifier(
++    this._foregroundUploadService,
++    this._backgroundUploadService,
++    this._uploadSpeedManager, [
++    this._ensureExclusions, // FORK(backup-exclusions): optional, so upstream's tests still construct it
++  ])
+     : super(
+         const BackupState(
+           totalCount: 0,
+@@ -74,6 +82,7 @@ class BackupNotifier extends StateNotifier<BackupState> {
+   final ForegroundUploadService _foregroundUploadService;
+   final BackgroundUploadService _backgroundUploadService;
+   final UploadSpeedManager _uploadSpeedManager;
++  final Future<bool> Function()? _ensureExclusions; // FORK(backup-exclusions)
+   Completer<void>? _cancelToken;
+ 
+   final _logger = Logger("BackupNotifier");
+@@ -140,6 +149,8 @@ class BackupNotifier extends StateNotifier<BackupState> {
+       await _backgroundUploadService.cancel();
+     }
+ 
++    await _ensureExclusions?.call(); // FORK(backup-exclusions): read the "do not back up" list once per install
++
+     // Re-baseline the counters against the same DB read that feeds this run's candidate list,
+     // otherwise a resume counts duplicate successes against the old baseline (#26215).
+     await getBackupStatus(userId);
+@@ -271,6 +282,7 @@ class BackupNotifier extends StateNotifier<BackupState> {
+     _logger.info("Found ${tasks.length} pending tasks");
+ 
+     if (tasks.isEmpty) {
++      await _ensureExclusions?.call(); // FORK(backup-exclusions)
+       if (!await remoteSync) {
+         _logger.warning("Remote sync did not complete successfully, skipping new upload");
+         return;
+diff --git a/mobile/test/fork/backup_exclusions/exclusion_logic_test.dart b/mobile/test/fork/backup_exclusions/exclusion_logic_test.dart
+new file mode 100644
+index 0000000..4faa404
+--- /dev/null
++++ b/mobile/test/fork/backup_exclusions/exclusion_logic_test.dart
+@@ -0,0 +1,50 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:immich_mobile/fork/backup_exclusions/logic/exclusion_logic.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++
++ExclusionEntry e(String c, int day, [String album = '']) =>
++    ExclusionEntry(checksum: c, addedAt: DateTime.utc(2026, 1, day), album: album);
++
++void main() {
++  test('server description round trips and tolerates garbage', () {
++    final entries = [e('a', 1, 'Camera'), e('b', 2)];
++    final back = decodeServerDescription(encodeServerDescription(entries));
++    expect(back.map((x) => x.checksum), ['a', 'b']);
++    expect(back.first.album, 'Camera');
++    expect(back.first.addedAt, entries.first.addedAt);
++    expect(decodeServerDescription(null), isEmpty);
++    expect(decodeServerDescription('no json here'), isEmpty);
++    expect(decodeServerDescription('x {broken'), isEmpty);
++  });
++
++  test('merge keeps one entry per checksum, earliest date, non-empty album', () {
++    final merged = mergeEntries([e('a', 5), e('b', 1, 'X')], [e('a', 2, 'Camera'), e('c', 3)]);
++    expect(merged.map((x) => x.checksum).toSet(), {'a', 'b', 'c'});
++    final a = merged.firstWhere((x) => x.checksum == 'a');
++    expect(a.addedAt, DateTime.utc(2026, 1, 2));
++    expect(a.album, 'Camera');
++  });
++
++  test('state round trip', () {
++    final state = ExclusionState(initialized: true, dirty: true, albumId: 'x', entries: [e('a', 1, 'Cam')]);
++    final back = ExclusionState.fromJson(state.toJson());
++    expect(back.initialized, isTrue);
++    expect(back.dirty, isTrue);
++    expect(back.albumId, 'x');
++    expect(back.checksums, {'a'});
++    expect(ExclusionState.fromJson('nope').entries, isEmpty);
++  });
++
++  test('stale entries are only reported when the device data can be trusted', () {
++    final entries = [e('a', 1), e('b', 2)];
++    List<ExclusionEntry> stale({int unhashed = 0, int total = 10}) =>
++        staleEntries(entries, presentChecksums: {'a'}, unhashedCount: unhashed, localAssetCount: total);
++    expect(stale().map((x) => x.checksum), ['b']);
++    expect(stale(unhashed: 3), isEmpty);
++    expect(stale(total: 0), isEmpty);
++  });
++
++  test('withoutChecksums removes matches', () {
++    expect(withoutChecksums([e('a', 1), e('b', 2)], {'a'}).map((x) => x.checksum), ['b']);
++  });
++}
+-- 
+2.43.0
+
