@@ -1,0 +1,771 @@
+From 6842d9de0377aabbf1e569b50ff34b5f62f77204 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Thu, 3 Dec 2026 07:12:58 +0000
+Subject: [PATCH] fork(album-sorter): pinch during swipe, gallery-style grid
+ zoom, skip/done button
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/fork/FORK_CHANGES.md               |  15 +-
+ .../album_sorter/logic/sorter_session.dart    |   5 +
+ .../widgets/album_sorter_page.dart            | 320 ++++++++++++------
+ .../album_sorter/widgets/zoomable_photo.dart  |  78 +++--
+ .../album_sorter/sorter_session_test.dart     |  14 +
+ 5 files changed, 282 insertions(+), 150 deletions(-)
+
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index 6b684ca..bb30500 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -204,11 +204,16 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
+      trash) and **Skip** (rightmost). The tiles share the full width.
+    - **trashed photos** are dimmed with a big red bin on them; tapping the bin takes the photo out of the trash again. Album
+      taps are ignored on a trashed photo until it is restored.
+-   - **grid size:** pinch the album grid to change it; it follows your fingers and snaps to 3, 4 or 5 per row when you let
+-     go. Remembered (`gridColumns` pref).
+-   - **zoom:** pinch (either finger first) or double-tap a photo; one finger pans while zoomed. While zoomed, a drag that
+-     starts on the very edge of the photo frame (about 30 px) swipes the carousel instead. `widgets/zoomable_photo.dart`
+-     reads raw pointer events (no gesture arena), and drives the carousel by hand for edge drags. **Videos:** tap play to
++   - while multi-selecting, once at least one album is ticked **Skip turns into a Done check mark** (applies and moves on);
++     with nothing ticked it is Skip again (which leaves multi-select).
++   - **grid size:** pinch the album grid like a phone gallery: tiles slide and resize continuously around the top-left tile
++     (the anchor), reflowing between rows, and snap to 3, 4 or 5 per row on release. Remembered (`gridColumns` pref). The
++     grid is laid out by hand (positioned tiles, only visible ones built) and scrolled by hand outside reorder mode, so a
++     second finger can turn a scroll into a pinch at any moment.
++   - **zoom:** pinch or double-tap a photo; one finger pans while zoomed. While zoomed, a drag that starts on the very edge
++     of the photo frame (about 30 px) swipes the carousel instead. `widgets/zoomable_photo.dart` reads raw pointer events
++     and moves the carousel by hand (its own scroll physics is off), so a second finger arriving mid-swipe turns the swipe
++     into a pinch: the carousel glides back to the photo and the zoom takes over. **Videos:** tap play to
+      play in place with upstream's `NativeVideoViewer` (tap to pause/resume, X to stop); swiping away stops it. If your
+      "autoplay videos" setting is off, tap play once more once it has loaded.
+    - **favorite bubble:** a heart at the bottom right of each photo toggles favorite (instant, reverted if refused).
+diff --git a/mobile/lib/fork/album_sorter/logic/sorter_session.dart b/mobile/lib/fork/album_sorter/logic/sorter_session.dart
+index ec288a1..b24b683 100644
+--- a/mobile/lib/fork/album_sorter/logic/sorter_session.dart
++++ b/mobile/lib/fork/album_sorter/logic/sorter_session.dart
+@@ -94,6 +94,9 @@ class SorterSession extends ChangeNotifier {
+   bool get isDone => _index >= ids.length;
+   String? get currentId => isDone ? null : ids[_index];
+   bool get multiSelect => _multi;
++
++  /// How many albums are ticked while multi-selecting.
++  int get pendingCount => _multi ? _pending.length : 0;
+   bool get canUndo => _undo.isNotEmpty;
+ 
+   /// Whether the photo is a favorite; [initial] is what the server data said when it was loaded.
+@@ -149,6 +152,8 @@ class SorterSession extends ChangeNotifier {
+     if (isDone) {
+       return;
+     }
++    _multi = false;
++    _pending = {};
+     _setFlash('Skipped');
+     _advance();
+   }
+diff --git a/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart b/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart
+index bf4bac5..4a84ee9 100644
+--- a/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart
++++ b/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart
+@@ -32,7 +32,7 @@ class AlbumSorterPage extends ConsumerStatefulWidget {
+   ConsumerState<AlbumSorterPage> createState() => _AlbumSorterPageState();
+ }
+ 
+-class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTickerProviderStateMixin {
++class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerProviderStateMixin {
+   static const double _fraction = 0.88;
+ 
+   late final Future<SorterSession> _loading;
+@@ -41,27 +41,39 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+   Widget? _carousel;
+   bool _wasDone = false;
+   bool _reorder = false;
+-  int _columns = 3;
+-
+-  // Pinching the album grid: [_pinch] is the live size factor, snapped to 3/4/5 per row when the fingers lift.
++  // Album grid size. [_c] is the (continuous) number of tiles per row: 3, 4 or 5 at rest, in between while pinching.
++  double _c = 3;
++  int get _columns => _c.round().clamp(3, 5);
+   final Map<int, Offset> _gridPointers = {};
+-  final ValueNotifier<double> _pinch = ValueNotifier(1);
+-  late final AnimationController _snap = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
+-  double _pinchStartDist = 0;
++  late final AnimationController _snap = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
++  late final AnimationController _fling = AnimationController.unbounded(vsync: this);
++  VelocityTracker? _gridVelocity;
++  double _pinchStartDist = 1;
++  double _pinchStartC = 3;
++  int _anchorIndex = 0;
++  double _anchorScreenY = 0;
++  double _snapFromC = 3;
++  double _snapToC = 3;
++  double _gridWidth = 0;
++  double _gridHeight = 0;
+   bool _pinching = false;
+-  final ValueNotifier<bool> _zoomed = ValueNotifier(false);
+ 
+   final GlobalKey _gridKey = GlobalKey();
+   final ScrollController _gridScroll = ScrollController();
+   Timer? _autoScroll;
+   double _dragY = 0;
+-  double _snapFrom = 1;
+ 
+   @override
+   void initState() {
+     super.initState();
+     _loading = _load();
+-    _snap.addListener(() => _pinch.value = _snapFrom + (1 - _snapFrom) * Curves.easeOut.transform(_snap.value));
++    _snap.addListener(() => _applyC(_snapFromC + (_snapToC - _snapFromC) * Curves.easeOutCubic.transform(_snap.value)));
++    _fling.addListener(() {
++      if (_gridScroll.hasClients) {
++        final position = _gridScroll.position;
++        _gridScroll.jumpTo(_fling.value.clamp(position.minScrollExtent, position.maxScrollExtent));
++      }
++    });
+   }
+ 
+   Future<SorterSession> _load() async {
+@@ -73,7 +85,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+       // Work with the albums already in the app.
+     }
+     final prefs = await AlbumSorterStore(ref.read(driftProvider)).load();
+-    _columns = prefs.gridColumns;
++    _c = prefs.gridColumns.toDouble();
+     final startId = widget.config.startAssetId;
+     final start = startId == null ? 0 : max(0, ids.indexOf(startId));
+     final session = SorterSession(
+@@ -115,48 +127,115 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+     unawaited(store.load().then((p) => store.save(p.copyWith(gridColumns: columns))).catchError((Object _) {}));
+   }
+ 
++  // ---- grid layout: tile [i] at [c] tiles per row, blending the two whole-number layouts either side of [c]
++
++  static const double _gridPad = 12;
++
++  ({double w, double h, double sp}) _cell(int k) {
++    final sp = k <= 3 ? 8.0 : 6.0;
++    final w = (_gridWidth - 2 * _gridPad - sp * (k - 1)) / k;
++    return (w: w, h: k <= 3 ? w / 1.15 : w, sp: sp);
++  }
++
++  Rect _tileRect(int i, double c) {
++    final k0 = c.floor();
++    final f = c - k0;
++    Rect at(int k) {
++      final cell = _cell(k);
++      return Rect.fromLTWH(_gridPad + (i % k) * (cell.w + cell.sp), (i ~/ k) * (cell.h + cell.sp), cell.w, cell.h);
++    }
++
++    return f < 0.001 ? at(k0) : Rect.lerp(at(k0), at(k0 + 1), f)!;
++  }
++
++  double _contentHeight(int count, double c) {
++    final k0 = c.floor();
++    final f = c - k0;
++    double at(int k) {
++      final cell = _cell(k);
++      final rows = (count / k).ceil();
++      return rows == 0 ? 0 : rows * cell.h + (rows - 1) * cell.sp;
++    }
++
++    return (f < 0.001 ? at(k0) : at(k0) + (at(k0 + 1) - at(k0)) * f) + 12;
++  }
++
++  /// Sets the continuous column count and keeps the anchor tile (the top-left one when the pinch began) where it was on
++  /// screen, so the others slide and reflow around it.
++  void _applyC(double c) {
++    final albums = _session?.albums.length ?? 0;
++    final top = _tileRect(min(_anchorIndex, max(0, albums - 1)), c).top;
++    final maxScroll = max(0.0, _contentHeight(albums, c) - _gridHeight);
++    final scroll = (top - _anchorScreenY).clamp(0.0, maxScroll);
++    setState(() => _c = c);
++    if (_gridScroll.hasClients) {
++      _gridScroll.jumpTo(scroll);
++    }
++  }
++
+   void _gridDown(PointerDownEvent e) {
+     if (_reorder) {
+       return;
+     }
++    _fling.stop();
+     _gridPointers[e.pointer] = e.localPosition;
+-    if (_gridPointers.length == 2) {
++    if (_gridPointers.length == 1) {
++      _gridVelocity = VelocityTracker.withKind(e.kind)..addPosition(e.timeStamp, e.position);
++    } else if (_gridPointers.length == 2) {
+       _snap.stop();
+       final pts = _gridPointers.values.toList();
+       _pinchStartDist = max((pts[0] - pts[1]).distance, 1);
+-      _pinch.value = 1;
++      _pinchStartC = _c;
++      // Anchor: the first tile of the top visible row, and how far above the top edge that row starts.
++      final scroll = _gridScroll.hasClients ? _gridScroll.offset : 0.0;
++      final k = _columns;
++      final cell = _cell(k);
++      final row = max(0, ((scroll + 1) / (cell.h + cell.sp)).floor());
++      _anchorIndex = min(row * k, max(0, (_session?.albums.length ?? 1) - 1));
++      _anchorScreenY = _tileRect(_anchorIndex, _c).top - scroll;
+       setState(() => _pinching = true);
+     }
+   }
+ 
+   void _gridMove(PointerMoveEvent e) {
+-    if (!_gridPointers.containsKey(e.pointer)) {
++    if (!_gridPointers.containsKey(e.pointer) || _reorder) {
+       return;
+     }
+     _gridPointers[e.pointer] = e.localPosition;
+     if (_pinching && _gridPointers.length >= 2) {
+       final pts = _gridPointers.values.toList();
+-      // Tiles are 3/5 to 3/3 of their 3-column size at the extremes; allow a little extra for a rubber-band feel.
+-      _pinch.value = ((pts[0] - pts[1]).distance / _pinchStartDist).clamp(0.5, 1.9);
++      final ratio = (pts[0] - pts[1]).distance / _pinchStartDist;
++      // Spreading the fingers means bigger tiles, i.e. fewer per row. A little rubber band beyond 3 and 5.
++      _applyC((_pinchStartC / ratio).clamp(2.6, 5.5));
++    } else if (_gridPointers.length == 1 && _gridScroll.hasClients) {
++      // One finger scrolls the grid by hand (so a second finger can turn it into a pinch at any time).
++      _gridVelocity?.addPosition(e.timeStamp, e.position);
++      final position = _gridScroll.position;
++      _gridScroll.jumpTo((position.pixels - e.delta.dy).clamp(position.minScrollExtent, position.maxScrollExtent));
+     }
+   }
+ 
+   void _gridUp(PointerEvent e) {
++    if (_reorder) {
++      _gridPointers.clear();
++      return;
++    }
++    final wasSingle = _gridPointers.length == 1;
+     _gridPointers.remove(e.pointer);
+     if (_pinching && _gridPointers.length < 2) {
+-      final ratio = _pinch.value;
+-      final columns = (_columns / ratio).round().clamp(3, 5);
+-      // Carry on from the size the tiles have now, so the snap looks continuous.
+-      _snapFrom = ratio * columns / _columns;
+-      final changed = columns != _columns;
+-      setState(() {
+-        _columns = columns;
+-        _pinching = false;
+-      });
+-      _pinch.value = _snapFrom;
+-      unawaited(_snap.forward(from: 0));
+-      if (changed) {
+-        _saveColumns(columns);
++      _snapFromC = _c;
++      _snapToC = _c.round().clamp(3, 5).toDouble();
++      setState(() => _pinching = false);
++      if (_snapToC != _snapFromC) {
++        unawaited(_snap.forward(from: 0));
++      }
++      if (_snapToC != _pinchStartC) {
++        _saveColumns(_snapToC.round());
++      }
++    } else if (wasSingle && e is PointerUpEvent && _gridScroll.hasClients) {
++      final v = _gridVelocity?.getVelocity().pixelsPerSecond.dy ?? 0;
++      if (v.abs() > 80) {
++        unawaited(_fling.animateWith(ClampingScrollSimulation(position: _gridScroll.position.pixels, velocity: -v)));
+       }
+     }
+   }
+@@ -192,9 +271,8 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+   void dispose() {
+     _autoScroll?.cancel();
+     _gridScroll.dispose();
+-    _zoomed.dispose();
+-    _pinch.dispose();
+     _snap.dispose();
++    _fling.dispose();
+     _session?.removeListener(_onSession);
+     _session?.dispose();
+     _page?.dispose();
+@@ -252,14 +330,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+         title: Text(title),
+         actions: [
+           if (multi)
+-            IconButton(
+-              icon: const Icon(Icons.check_rounded),
+-              tooltip: 'Confirm',
+-              onPressed: () {
+-                unawaited(HapticFeedback.mediumImpact());
+-                s.confirmMulti();
+-              },
+-            )
++            const SizedBox.shrink()
+           else if (_reorder)
+             TextButton(onPressed: () => setState(() => _reorder = false), child: const Text('Done'))
+           else ...[
+@@ -289,11 +360,10 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+     final page = _page!;
+     return Stack(
+       children: [
+-        ValueListenableBuilder<bool>(
+-          valueListenable: _zoomed,
+-          builder: (context, zoomed, _) => PageView.builder(
++        PageView.builder(
+           controller: page,
+-          physics: zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
++          // The photos move the carousel themselves (see ZoomablePhoto), so a pinch can start at any moment.
++          physics: const NeverScrollableScrollPhysics(),
+           itemCount: session.total,
+           onPageChanged: session.goTo,
+           itemBuilder: (context, i) => AnimatedBuilder(
+@@ -307,11 +377,10 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+             },
+             child: Padding(
+               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+-              child: _SorterPhoto(index: i, session: session, zoomed: _zoomed, pager: page),
++              child: _SorterPhoto(index: i, session: session, pager: page),
+             ),
+           ),
+         ),
+-        ),
+         Positioned(
+           top: 16,
+           left: 0,
+@@ -341,7 +410,8 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+     final scheme = Theme.of(context).colorScheme;
+     final albums = s.albums;
+     final selected = s.currentId == null ? const <String>{} : s.selectedFor(s.currentId!);
+-    final spacing = _columns == 3 ? 8.0 : 6.0;
++    const spacing = 8.0;
++    final confirming = multi && s.pendingCount > 0;
+ 
+     // The first row never scrolls away and shares the width between its tiles.
+     final actions = Padding(
+@@ -359,7 +429,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+               ),
+             ),
+             if (s.trashEnabled) ...[
+-              SizedBox(width: spacing),
++              const SizedBox(width: spacing),
+               Expanded(
+                 child: _ActionTile(
+                   icon: Icons.delete_outline_rounded,
+@@ -375,60 +445,59 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+                 ),
+               ),
+             ],
+-            SizedBox(width: spacing),
++            const SizedBox(width: spacing),
+             Expanded(
+-              child: _ActionTile(
+-                icon: Icons.skip_next_rounded,
+-                label: 'Skip',
+-                compact: 4,
+-                onTap: multi || _reorder
+-                    ? null
+-                    : () {
+-                        unawaited(HapticFeedback.selectionClick());
+-                        s.skip();
++              // While picking several albums with something ticked, Skip turns into the check mark.
++              child: confirming
++                  ? _ActionTile(
++                      icon: Icons.check_rounded,
++                      label: 'Done',
++                      compact: 4,
++                      filled: true,
++                      onTap: () {
++                        unawaited(HapticFeedback.mediumImpact());
++                        s.confirmMulti();
+                       },
+-              ),
++                    )
++                  : _ActionTile(
++                      icon: Icons.skip_next_rounded,
++                      label: 'Skip',
++                      compact: 4,
++                      onTap: _reorder
++                          ? null
++                          : () {
++                              unawaited(HapticFeedback.selectionClick());
++                              s.skip();
++                            },
++                    ),
+             ),
+           ],
+         ),
+       ),
+     );
+ 
+-    final grid = GridView.builder(
+-      key: _gridKey,
+-      controller: _gridScroll,
+-      physics: _pinching ? const NeverScrollableScrollPhysics() : null,
+-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+-        crossAxisCount: _columns,
+-        mainAxisSpacing: spacing,
+-        crossAxisSpacing: spacing,
+-        childAspectRatio: _columns == 3 ? 1.15 : 1,
+-      ),
+-      itemCount: albums.length,
+-      itemBuilder: (context, albumIndex) {
+-        final album = albums[albumIndex];
+-        final tile = _AlbumTile(
+-          key: ValueKey(album.id),
+-          album: album,
+-          compact: _columns,
+-          selected: selected.contains(album.id),
+-          onTap: _reorder
+-              ? null
+-              : () {
+-                  unawaited(HapticFeedback.selectionClick());
+-                  unawaited(s.tapAlbum(album.id));
+-                },
+-          onLongPress: _reorder
+-              ? null
+-              : () {
+-                  unawaited(HapticFeedback.mediumImpact());
+-                  unawaited(s.longPressAlbum(album.id));
+-                },
+-        );
+-        return _reorder ? _draggable(s, album, albumIndex, tile) : tile;
+-      },
+-    );
++    Widget tileFor(int albumIndex) {
++      final album = albums[albumIndex];
++      final tile = _AlbumTile(
++        key: ValueKey(album.id),
++        album: album,
++        compact: _columns,
++        selected: selected.contains(album.id),
++        onTap: _reorder
++            ? null
++            : () {
++                unawaited(HapticFeedback.selectionClick());
++                unawaited(s.tapAlbum(album.id));
++              },
++        onLongPress: _reorder
++            ? null
++            : () {
++                unawaited(HapticFeedback.mediumImpact());
++                unawaited(s.longPressAlbum(album.id));
++              },
++      );
++      return _reorder ? _draggable(s, album, albumIndex, tile) : tile;
++    }
+ 
+     return Column(
+       children: [
+@@ -440,11 +509,44 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+             onPointerMove: _gridMove,
+             onPointerUp: _gridUp,
+             onPointerCancel: _gridUp,
+-            child: ClipRect(
+-              child: ValueListenableBuilder<double>(
+-                valueListenable: _pinch,
+-                child: grid,
+-                builder: (context, scale, child) => Transform.scale(scale: scale, alignment: Alignment.topCenter, child: child),
++            child: SizedBox.expand(
++              key: _gridKey,
++              child: LayoutBuilder(
++                builder: (context, box) {
++                  _gridWidth = box.maxWidth;
++                  _gridHeight = box.maxHeight;
++                  return ListenableBuilder(
++                    listenable: _gridScroll,
++                    builder: (context, _) {
++                      final scroll = _gridScroll.hasClients ? _gridScroll.offset : 0.0;
++                      final tiles = <Widget>[];
++                      // Only the tiles on (or near) the screen are built.
++                      for (var i = 0; i < albums.length; i++) {
++                        final r = _tileRect(i, _c);
++                        if (r.bottom < scroll - 200 || r.top > scroll + _gridHeight + 200) {
++                          continue;
++                        }
++                        tiles.add(
++                          Positioned.fromRect(
++                            key: ValueKey(albums[i].id),
++                            rect: r,
++                            child: tileFor(i),
++                          ),
++                        );
++                      }
++                      return SingleChildScrollView(
++                        controller: _gridScroll,
++                        // Outside reordering the grid scrolls by hand (see _gridMove) so a pinch can start at any time.
++                        physics: _reorder ? null : const NeverScrollableScrollPhysics(),
++                        child: SizedBox(
++                          height: _contentHeight(albums.length, _c),
++                          width: box.maxWidth,
++                          child: Stack(children: tiles),
++                        ),
++                      );
++                    },
++                  );
++                },
+               ),
+             ),
+           ),
+@@ -524,10 +626,9 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTi
+ class _SorterPhoto extends ConsumerStatefulWidget {
+   final int index;
+   final SorterSession session;
+-  final ValueNotifier<bool> zoomed;
+   final PageController pager;
+ 
+-  const _SorterPhoto({required this.index, required this.session, required this.zoomed, required this.pager});
++  const _SorterPhoto({required this.index, required this.session, required this.pager});
+ 
+   @override
+   ConsumerState<_SorterPhoto> createState() => _SorterPhotoState();
+@@ -570,11 +671,6 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
+                     ZoomablePhoto(
+                       active: active,
+                       pager: widget.pager,
+-                      onBlockPaging: (blocked) {
+-                        if (active || !blocked) {
+-                          widget.zoomed.value = blocked;
+-                        }
+-                      },
+                       child: image,
+                     ),
+                   if (isVideo && !_playing)
+@@ -903,16 +999,24 @@ class _ActionTile extends StatelessWidget {
+   final Color? color;
+   final VoidCallback? onTap;
+   final int compact;
++  final bool filled;
+ 
+-  const _ActionTile({required this.icon, required this.label, this.color, this.compact = 3, this.onTap});
++  const _ActionTile({
++    required this.icon,
++    required this.label,
++    this.color,
++    this.compact = 3,
++    this.filled = false,
++    this.onTap,
++  });
+ 
+   @override
+   Widget build(BuildContext context) {
+     final scheme = Theme.of(context).colorScheme;
+-    final tint = (color ?? scheme.primary).withValues(alpha: onTap == null ? 0.35 : 1);
++    final tint = filled ? scheme.onPrimary : (color ?? scheme.primary).withValues(alpha: onTap == null ? 0.35 : 1);
+     return Material(
+       borderRadius: BorderRadius.circular(14),
+-      color: scheme.surfaceContainerHigh,
++      color: filled ? scheme.primary : scheme.surfaceContainerHigh,
+       child: InkWell(
+         borderRadius: BorderRadius.circular(14),
+         onTap: onTap,
+diff --git a/mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart b/mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart
+index b5fb767..c7b9f02 100644
+--- a/mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart
++++ b/mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart
+@@ -6,22 +6,20 @@ enum _Mode { none, pan, page }
+ 
+ /// A carousel photo that zooms with two fingers, a double tap, and pans with one finger while zoomed.
+ ///
+-/// It reads raw pointer events instead of joining the gesture arena, so a pinch works whichever finger lands first (the
+-/// carousel's swipe cannot steal it). While the photo is zoomed in, dragging that starts on its very edge swipes the
+-/// carousel instead of panning the photo.
++/// The carousel itself never scrolls by its own gesture handling: this widget reads raw pointer events and moves the
++/// carousel by hand for a one-finger drag (anywhere at normal size, only from the very edge of the frame while zoomed).
++/// So a second finger arriving at any moment, even in the middle of a swipe, simply turns the gesture into a pinch: the
++/// carousel glides back to the photo and the zoom takes over.
+ class ZoomablePhoto extends StatefulWidget {
+   final Widget child;
+ 
+   /// The carousel, driven by hand for edge drags while the photo is zoomed.
+   final PageController? pager;
+ 
+-  /// Called with true while the photo is zoomed in or being pinched, i.e. while the carousel must not swipe by itself.
+-  final ValueChanged<bool> onBlockPaging;
+-
+   /// Zoom resets once this turns false (the photo is no longer the current one).
+   final bool active;
+ 
+-  const ZoomablePhoto({super.key, required this.child, required this.pager, required this.onBlockPaging, required this.active});
++  const ZoomablePhoto({super.key, required this.child, required this.pager, required this.active});
+ 
+   @override
+   State<ZoomablePhoto> createState() => _ZoomablePhotoState();
+@@ -37,10 +35,10 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+   double _scale = 1;
+   Offset _offset = Offset.zero;
+   Size _size = Size.zero;
+-  bool _blocked = false;
+-
+   _Mode _mode = _Mode.none;
+   double _pageDx = 0;
++  double _pageStartPixels = 0;
++  VelocityTracker? _velocity;
+ 
+   double _pinchStartDist = 1;
+   double _pinchStartScale = 1;
+@@ -67,7 +65,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+         _scale = _animFromScale + (_animToScale - _animFromScale) * t;
+         _offset = Offset.lerp(_animFromOffset, _animToOffset, t)!;
+       });
+-      _report();
+     });
+   }
+ 
+@@ -80,11 +77,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+       _scale = 1;
+       _offset = Offset.zero;
+       _mode = _Mode.none;
+-      WidgetsBinding.instance.addPostFrameCallback((_) {
+-        if (mounted) {
+-          _report();
+-        }
+-      });
+     }
+   }
+ 
+@@ -94,14 +86,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+     super.dispose();
+   }
+ 
+-  void _report() {
+-    final blocked = _scale > 1.02 || _pointers.length >= 2;
+-    if (blocked != _blocked) {
+-      _blocked = blocked;
+-      widget.onBlockPaging(blocked);
+-    }
+-  }
+-
+   Offset _clampOffset(Offset o, double scale) {
+     final minX = _size.width * (1 - scale);
+     final minY = _size.height * (1 - scale);
+@@ -122,19 +106,22 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+   // ------------------------------------------------------------------ pointers
+ 
+   void _down(PointerDownEvent e) {
+-    if (!widget.active) {
+-      return;
+-    }
+     _anim.stop();
+     _pointers[e.pointer] = e.localPosition;
+     if (_pointers.length == 1) {
++      _velocity = VelocityTracker.withKind(e.kind)..addPosition(e.timeStamp, e.position);
++      final pager = widget.pager;
++      _pageStartPixels = pager != null && pager.hasClients ? pager.position.pixels : 0;
+       _downPos = e.localPosition;
+       _downAt = DateTime.now();
+       _moved = false;
+       _multi = false;
+       _pageDx = 0;
+-      _mode = _scale > 1.02 ? (_nearEdge(e.localPosition) ? _Mode.page : _Mode.pan) : _Mode.none;
+-    } else if (_pointers.length == 2) {
++      _mode = _scale > 1.02 && widget.active && !_nearEdge(e.localPosition) ? _Mode.pan : _Mode.page;
++    } else if (_pointers.length == 2 && widget.active) {
++      if (_mode == _Mode.page) {
++        _glideBack();
++      }
+       _multi = true;
+       _mode = _Mode.none;
+       final pts = _pointers.values.toList();
+@@ -143,7 +130,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+       final focal = (pts[0] + pts[1]) / 2;
+       _pinchContent = (focal - _offset) / _scale;
+     }
+-    _report();
+   }
+ 
+   void _move(PointerMoveEvent e) {
+@@ -154,7 +140,8 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+     if ((e.localPosition - _downPos).distance > 18) {
+       _moved = true;
+     }
+-    if (_pointers.length >= 2) {
++    _velocity?.addPosition(e.timeStamp, e.position);
++    if (_pointers.length >= 2 && widget.active) {
+       final pts = _pointers.values.toList();
+       final scale = (_pinchStartScale * (pts[0] - pts[1]).distance / _pinchStartDist).clamp(1.0, _maxScale);
+       final focal = (pts[0] + pts[1]) / 2;
+@@ -162,7 +149,8 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+         _scale = scale;
+         _offset = _clampOffset(focal - _pinchContent * scale, scale);
+       });
+-      _report();
++    } else if (_pointers.length >= 2) {
++      // A pinch on a neighbouring photo is ignored.
+     } else if (_mode == _Mode.pan) {
+       setState(() => _offset = _clampOffset(_offset + e.delta, _scale));
+     } else if (_mode == _Mode.page) {
+@@ -179,11 +167,10 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+     if (_pointers.isNotEmpty) {
+       // Went from two fingers to one: carry on panning with the remaining finger if zoomed.
+       _mode = _scale > 1.02 ? _Mode.pan : _Mode.none;
+-      _report();
+       return;
+     }
+     if (_mode == _Mode.page) {
+-      _settlePage();
++      _settlePage(_velocity?.getVelocity().pixelsPerSecond.dx ?? 0);
+     }
+     _mode = _Mode.none;
+     if (_multi && _scale < 1.08) {
+@@ -192,7 +179,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+     if (e is PointerUpEvent && wasSingle && !_multi && !_moved && DateTime.now().difference(_downAt).inMilliseconds < 300) {
+       _tap(e.localPosition);
+     }
+-    _report();
+   }
+ 
+   void _tap(Offset p) {
+@@ -224,15 +210,33 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
+     position.jumpTo((position.pixels - dx).clamp(position.minScrollExtent, position.maxScrollExtent));
+   }
+ 
+-  void _settlePage() {
++  /// A second finger arrived in the middle of a swipe: bring the carousel back to the photo being zoomed.
++  void _glideBack() {
++    final pager = widget.pager;
++    if (pager == null || !pager.hasClients) {
++      return;
++    }
++    final position = pager.position;
++    position.animateTo(_pageStartPixels, duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
++  }
++
++  void _settlePage(double velocityX) {
+     final pager = widget.pager;
+     if (pager == null || !pager.hasClients) {
+       return;
+     }
+     final position = pager.position;
+     final extent = position.viewportDimension * pager.viewportFraction;
+-    final start = ((position.pixels + _pageDx) / extent).round();
+-    final target = _pageDx < -40 ? start + 1 : (_pageDx > 40 ? start - 1 : start);
++    final start = (_pageStartPixels / extent).round();
++    final shown = position.pixels / extent;
++    var target = shown.round();
++    if (velocityX < -600 || _pageDx < -extent * 0.15) {
++      target = max(target, start + 1);
++    } else if (velocityX > 600 || _pageDx > extent * 0.15) {
++      target = min(target, start - 1);
++    } else {
++      target = start;
++    }
+     final pixels = (target * extent).clamp(position.minScrollExtent, position.maxScrollExtent);
+     position.animateTo(pixels, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+   }
+diff --git a/mobile/test/fork/album_sorter/sorter_session_test.dart b/mobile/test/fork/album_sorter/sorter_session_test.dart
+index d33aff8..45c5dfd 100644
+--- a/mobile/test/fork/album_sorter/sorter_session_test.dart
++++ b/mobile/test/fork/album_sorter/sorter_session_test.dart
+@@ -299,4 +299,18 @@ void main() {
+     await settle();
+     expect(seen, ['p2', 'p3', 'p4']);
+   });
++
++  test('skip while multi-selecting leaves multi-select and changes nothing', () async {
++    final s = await session();
++    await s.longPressAlbum('cats');
++    expect(s.pendingCount, 1);
++    s.longPressAlbum('cats');
++    await settle();
++    expect(s.pendingCount, 0);
++    expect(s.multiSelect, isTrue);
++    s.skip();
++    expect(s.multiSelect, isFalse);
++    expect(s.index, 1);
++    expect(ops.calls, isEmpty);
++  });
+ }
+-- 
+2.43.0
+
