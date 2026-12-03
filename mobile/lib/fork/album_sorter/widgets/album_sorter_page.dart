@@ -84,7 +84,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
 
   void _showError(String message) {
     if (mounted) {
-      unawaited(ref.read(toastServiceProvider).error(message));
+      ref.read(toastServiceProvider).error(message); // returns FutureOr: nothing to await
     }
   }
 
