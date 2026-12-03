@@ -8,6 +8,7 @@ import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
 import 'package:immich_mobile/fork/album_sorter/widgets/album_sorter_page.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
+import 'package:intl/intl.dart';
 
 /// Opens the album sorter's start screen on top of everything (including the bottom navigation bar).
 Future<void> openAlbumSorter(BuildContext context) {
@@ -29,6 +30,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
   bool _useAlbum = false;
   String? _albumId;
   String? _startId;
+  _StartMode _mode = _StartMode.beginning;
 
   @override
   void initState() {
@@ -49,6 +51,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
     }
     setState(() {
       _prefs = prefs;
+      _mode = prefs.resume.containsKey(prefs.field.name) ? _StartMode.resume : _StartMode.beginning;
       _albums = ops.ownAlbums();
       _loaded = true;
     });
@@ -60,6 +63,14 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
     ascending: _prefs.ascending,
     startAssetId: startId,
   );
+
+  int? get _resumeMs => _prefs.resume[_prefs.field.name];
+
+  /// Changing the order changes which saved "continue" point applies.
+  void _resetStart() {
+    _startId = null;
+    _mode = _resumeMs != null ? _StartMode.resume : _StartMode.beginning;
+  }
 
   String? get _albumName => _albums.where((a) => a.id == _albumId).firstOrNull?.name;
 
@@ -84,7 +95,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
     if (id != null && mounted) {
       setState(() {
         _albumId = id;
-        _startId = null;
+        _resetStart();
       });
     }
   }
@@ -96,16 +107,32 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
     }
     final picked = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => StartPhotoPickerPage(ids: ids)));
     if (picked != null && mounted) {
-      setState(() => _startId = picked);
+      setState(() {
+        _startId = picked;
+        _mode = _StartMode.picked;
+      });
     }
   }
 
   Future<void> _start() async {
     await AlbumSorterStore(ref.read(driftProvider)).save(_prefs);
+    String? startId = _mode == _StartMode.picked ? _startId : null;
+    final ms = _resumeMs;
+    if (_mode == _StartMode.resume && ms != null) {
+      startId = await AppAlbumSorterOps(ref).firstIdAfter(_config(null), ms);
+      if (startId == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Nothing left after the point you stopped at. Choose "The beginning" to go again.')),
+          );
+        }
+        return;
+      }
+    }
     if (!mounted) {
       return;
     }
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => AlbumSorterPage(config: _config(_startId))));
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => AlbumSorterPage(config: _config(startId))));
   }
 
   @override
@@ -132,7 +159,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
                   selected: {_useAlbum},
                   onSelectionChanged: (value) => setState(() {
                     _useAlbum = value.first;
-                    _startId = null;
+                    _resetStart();
                   }),
                 ),
                 if (_useAlbum)
@@ -151,7 +178,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
                   selected: {_prefs.field},
                   onSelectionChanged: (value) => setState(() {
                     _prefs = _prefs.copyWith(field: value.first);
-                    _startId = null;
+                    _resetStart();
                   }),
                 ),
                 const SizedBox(height: 8),
@@ -163,21 +190,28 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
                   selected: {_prefs.ascending},
                   onSelectionChanged: (value) => setState(() {
                     _prefs = _prefs.copyWith(ascending: value.first);
-                    _startId = null;
+                    _resetStart();
                   }),
                 ),
                 const SizedBox(height: 20),
                 Text('Start from', style: textTheme.titleSmall),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_startId == null ? 'The beginning' : 'The photo you picked'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_startId != null) IconButton(icon: const Icon(Icons.close_rounded), tooltip: 'Start at the beginning', onPressed: () => setState(() => _startId = null)),
-                      TextButton(onPressed: canStart ? _pickStart : null, child: const Text('Choose photo')),
-                    ],
+                _StartOption(
+                  title: 'The beginning',
+                  selected: _mode == _StartMode.beginning,
+                  onTap: () => setState(() => _mode = _StartMode.beginning),
+                ),
+                if (_resumeMs != null)
+                  _StartOption(
+                    title: 'Where you left off',
+                    subtitle: 'After ${DateFormat.yMMMd().add_jm().format(DateTime.fromMillisecondsSinceEpoch(_resumeMs!))}',
+                    selected: _mode == _StartMode.resume,
+                    onTap: () => setState(() => _mode = _StartMode.resume),
                   ),
+                _StartOption(
+                  title: _startId == null ? 'A photo you choose' : 'The photo you picked',
+                  selected: _mode == _StartMode.picked,
+                  trailing: TextButton(onPressed: canStart ? _pickStart : null, child: const Text('Choose photo')),
+                  onTap: _startId == null ? (canStart ? _pickStart : null) : () => setState(() => _mode = _StartMode.picked),
                 ),
                 const SizedBox(height: 24),
                 FilledButton.icon(onPressed: canStart ? _start : null, icon: const Icon(Icons.play_arrow_rounded), label: const Text('Start sorting')),
@@ -188,6 +222,31 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+enum _StartMode { beginning, resume, picked }
+
+class _StartOption extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final bool selected;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  const _StartOption({required this.title, this.subtitle, required this.selected, this.trailing, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      leading: Icon(selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: selected ? Theme.of(context).colorScheme.primary : null),
+      title: Text(title),
+      subtitle: subtitle == null ? null : Text(subtitle!),
+      trailing: trailing,
+      onTap: onTap,
     );
   }
 }

@@ -51,26 +51,38 @@ class AlbumSorterPrefs {
   /// Album tiles per row in the sorting grid (3 to 5).
   final int gridColumns;
 
+  /// Per order field (`SorterOrderField.name`): the timestamp (ms since epoch, UTC) of the last photo sorted, so a
+  /// later session can continue after it. A time rather than a photo id, so it still works if that photo is deleted.
+  final Map<String, int> resume;
+
   const AlbumSorterPrefs({
     this.field = SorterOrderField.taken,
     this.ascending = false,
     this.albumOrder = const [],
     this.gridColumns = 3,
+    this.resume = const {},
   });
 
-  AlbumSorterPrefs copyWith({SorterOrderField? field, bool? ascending, List<String>? albumOrder, int? gridColumns}) =>
-      AlbumSorterPrefs(
-        field: field ?? this.field,
-        ascending: ascending ?? this.ascending,
-        albumOrder: albumOrder ?? this.albumOrder,
-        gridColumns: gridColumns ?? this.gridColumns,
-      );
+  AlbumSorterPrefs copyWith({
+    SorterOrderField? field,
+    bool? ascending,
+    List<String>? albumOrder,
+    int? gridColumns,
+    Map<String, int>? resume,
+  }) => AlbumSorterPrefs(
+    field: field ?? this.field,
+    ascending: ascending ?? this.ascending,
+    albumOrder: albumOrder ?? this.albumOrder,
+    gridColumns: gridColumns ?? this.gridColumns,
+    resume: resume ?? this.resume,
+  );
 
   Map<String, Object> toJson() => {
     'field': field.name,
     'ascending': ascending,
     'albumOrder': albumOrder,
     'gridColumns': gridColumns,
+    'resume': resume,
   };
 
   /// Tolerant of missing or corrupt data: anything unreadable falls back to the default for that value.
@@ -84,6 +96,12 @@ class AlbumSorterPrefs {
       field: field,
       ascending: json['ascending'] == true,
       albumOrder: order is List ? order.whereType<String>().toList() : const [],
+      resume: json['resume'] is Map
+          ? {
+              for (final e in (json['resume'] as Map).entries)
+                if (e.key is String && e.value is num) e.key as String: (e.value as num).toInt(),
+            }
+          : const {},
       gridColumns: json['gridColumns'] is int ? (json['gridColumns'] as int).clamp(3, 5) : 3,
     );
   }

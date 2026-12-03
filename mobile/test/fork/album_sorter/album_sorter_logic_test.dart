@@ -37,6 +37,16 @@ void main() {
   });
 
   group('AlbumSorterPrefs', () {
+    test('resume points and grid columns survive a round trip, bad values are ignored', () {
+      const prefs = AlbumSorterPrefs(gridColumns: 5, resume: {'taken': 1700000000000});
+      final back = AlbumSorterPrefs.fromJson(prefs.toJson());
+      expect(back.gridColumns, 5);
+      expect(back.resume, {'taken': 1700000000000});
+      final bad = AlbumSorterPrefs.fromJson({'gridColumns': 99, 'resume': {'taken': 'x', 'added': 5}});
+      expect(bad.gridColumns, 5);
+      expect(bad.resume, {'added': 5});
+    });
+
     test('round trips', () {
       const prefs = AlbumSorterPrefs(field: SorterOrderField.added, ascending: true, albumOrder: ['a', 'b']);
       final back = AlbumSorterPrefs.fromJson(prefs.toJson());

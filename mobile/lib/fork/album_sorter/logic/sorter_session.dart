@@ -22,6 +22,7 @@ abstract interface class AlbumSorterOps {
   Future<SorterAlbum> createAlbum(String name, String assetId);
   Future<void> trash(String assetId);
   Future<void> restore(String assetId);
+  Future<void> setFavorite(String assetId, bool favorite);
 
   Future<void> saveAlbumOrder(List<String> albumIds);
 }
@@ -58,6 +59,9 @@ class SorterSession extends ChangeNotifier {
   final bool trashEnabled;
   final void Function(String message)? onError;
 
+  /// Called with the id of a photo once the user has dealt with it (filed, trashed or skipped, not just swiped past).
+  final void Function(String assetId)? onProgress;
+
   SorterSession({
     required this.ops,
     required this.ids,
@@ -65,6 +69,7 @@ class SorterSession extends ChangeNotifier {
     int startIndex = 0,
     this.trashEnabled = true,
     this.onError,
+    this.onProgress,
   }) : _albums = List.of(albums),
        _index = ids.isEmpty ? 0 : startIndex.clamp(0, ids.length);
 
@@ -75,6 +80,7 @@ class SorterSession extends ChangeNotifier {
   Set<String> _pending = {};
   final List<_Undo> _undo = [];
   final Set<String> _trashed = {};
+  final Map<String, bool> _favorites = {};
   int _sorted = 0;
   String? _flash;
   int _flashSerial = 0;
@@ -89,6 +95,22 @@ class SorterSession extends ChangeNotifier {
   String? get currentId => isDone ? null : ids[_index];
   bool get multiSelect => _multi;
   bool get canUndo => _undo.isNotEmpty;
+
+  /// Whether the photo is a favorite; [initial] is what the server data said when it was loaded.
+  bool isFavorite(String assetId, bool initial) => _favorites[assetId] ?? initial;
+
+  /// Flips the favorite state of a photo ([current] is what is shown now).
+  void toggleFavorite(String assetId, bool current) {
+    final wanted = !current;
+    _favorites[assetId] = wanted;
+    _setFlash(wanted ? 'Added to favorites' : 'Removed from favorites');
+    _send(
+      () => ops.setFavorite(assetId, wanted),
+      revert: () => _favorites[assetId] = current,
+      failure: "Couldn't change the favorite",
+    );
+    _changed();
+  }
 
   /// Whether [assetId] was moved to the trash in this session (and not restored since).
   bool isTrashed(String assetId) => _trashed.contains(assetId);
@@ -371,6 +393,9 @@ class SorterSession extends ChangeNotifier {
   }
 
   void _advance() {
+    if (_index < ids.length) {
+      onProgress?.call(ids[_index]);
+    }
     _index = min(_index + 1, ids.length);
     _changed();
     unawaited(_ensureWindow(_index));

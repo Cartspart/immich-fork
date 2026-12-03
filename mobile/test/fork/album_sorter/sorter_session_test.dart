@@ -8,6 +8,7 @@ class FakeOps implements AlbumSorterOps {
   final Set<String> failingAlbums;
   List<String>? savedOrder;
   int created = 0;
+  bool failingFavorites = false;
 
   FakeOps({Map<String, Set<String>>? membership, this.failingAlbums = const {}}) : membership = membership ?? {};
 
@@ -45,6 +46,14 @@ class FakeOps implements AlbumSorterOps {
 
   @override
   Future<void> restore(String assetId) async => calls.add('restore $assetId');
+
+  @override
+  Future<void> setFavorite(String assetId, bool favorite) async {
+    if (failingFavorites) {
+      throw Exception('refused');
+    }
+    calls.add('favorite $assetId $favorite');
+  }
 
   @override
   Future<void> saveAlbumOrder(List<String> albumIds) async => savedOrder = albumIds;
@@ -258,5 +267,36 @@ void main() {
     s.undo();
     await settle();
     expect(s.isTrashed('p1'), isFalse);
+  });
+
+  test('toggling favorite shows at once, is sent, and is reverted if refused', () async {
+    final s = await session();
+    expect(s.isFavorite('p1', false), isFalse);
+    s.toggleFavorite('p1', false);
+    expect(s.isFavorite('p1', false), isTrue);
+    await settle();
+    expect(ops.calls, ['favorite p1 true']);
+    s.toggleFavorite('p1', true);
+    await settle();
+    expect(s.isFavorite('p1', true), isFalse);
+
+    ops.failingFavorites = true;
+    s.toggleFavorite('p2', false);
+    await settle();
+    expect(s.isFavorite('p2', false), isFalse);
+    expect(errors, ["Couldn't change the favorite"]);
+  });
+
+  test('progress is reported for filed, trashed and skipped photos, not for swipes', () async {
+    final seen = <String>[];
+    final s = SorterSession(ops: ops, ids: const ['p1', 'p2', 'p3', 'p4'], albums: [cats], onProgress: seen.add);
+    await s.start();
+    s.goTo(1);
+    expect(seen, isEmpty);
+    s.skip();
+    await s.tapAlbum('cats');
+    s.trash();
+    await settle();
+    expect(seen, ['p2', 'p3', 'p4']);
   });
 }

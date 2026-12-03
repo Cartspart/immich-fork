@@ -9,6 +9,7 @@ import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
+import 'package:immich_mobile/utils/option.dart';
 
 /// One photo, loaded by id (for the carousel and the grid pictures).
 final sorterAssetProvider = FutureProvider.autoDispose.family<RemoteAsset?, String>(
@@ -53,6 +54,42 @@ class AppAlbumSorterOps implements AlbumSorterOps {
     final rows = await _db.customSelect(statement.sql, variables: statement.variables).get();
     return [for (final row in rows) row.read<String>('id')];
   }
+
+  /// The id of the first photo after [afterMs] (in the config's order and scope), or null if nothing is left.
+  Future<String?> firstIdAfter(AlbumSorterConfig config, int afterMs) async {
+    final statement = AlbumSorterSql.orderedIds(
+      userIds: [_userId],
+      field: config.field,
+      ascending: config.ascending,
+      albumId: config.albumId,
+      afterMs: afterMs,
+      limit: 1,
+    );
+    final rows = await _db.customSelect(statement.sql, variables: statement.variables).get();
+    return rows.isEmpty ? null : rows.first.read<String>('id');
+  }
+
+  /// The photo's timestamp for [field], in ms since the epoch.
+  Future<int?> timeOf(String assetId, SorterOrderField field) async {
+    final statement = AlbumSorterSql.timeOf(assetId, field);
+    final rows = await _db.customSelect(statement.sql, variables: statement.variables).get();
+    return rows.isEmpty ? null : rows.first.read<int?>('t');
+  }
+
+  /// Remembers [ms] as where to continue for [field], if it is further along than what was saved.
+  Future<void> saveResume(SorterOrderField field, bool ascending, int ms) async {
+    final store = AlbumSorterStore(_db);
+    final prefs = await store.load();
+    final old = prefs.resume[field.name];
+    if (old != null && (ascending ? ms <= old : ms >= old)) {
+      return;
+    }
+    await store.save(prefs.copyWith(resume: {...prefs.resume, field.name: ms}));
+  }
+
+  @override
+  Future<void> setFavorite(String assetId, bool favorite) =>
+      _ref.read(assetServiceProvider).update([assetId], isFavorite: Option.some(favorite));
 
   @override
   Future<Map<String, Set<String>>> loadMembership(List<String> assetIds) async {

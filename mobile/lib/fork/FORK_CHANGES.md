@@ -199,14 +199,22 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
      the tap takes it out again and stays on the photo.
    - **long press** an album: multi-select mode (ticks the albums the photo is already in); tap albums to tick/untick, then
      the check mark applies all changes and moves on (the X cancels).
-   - first tiles: **New album** (asks for a name, creates it with the photo, adds its tile; while multi-selecting it is just
-     ticked), **Trash** (Immich's trash, never a permanent delete; hidden if the server has no trash) and **Skip** (rightmost).
+   - the **top row** never scrolls: **New album** (asks for a name, creates it with the photo, adds its tile; while
+     multi-selecting it is just ticked), **Trash** (Immich's trash, never a permanent delete; hidden if the server has no
+     trash) and **Skip** (rightmost). The tiles share the full width.
    - **trashed photos** are dimmed with a big red bin on them; tapping the bin takes the photo out of the trash again. Album
      taps are ignored on a trashed photo until it is restored.
-   - **grid size** button (app bar): cycles 3 / 4 / 5 albums per row, remembered (`gridColumns` pref).
-   - **zoom:** pinch or double-tap a photo to zoom and pan (`widgets/zoomable_photo.dart`); swiping between photos is paused
-     while zoomed. **Videos:** tap the play button to play in place with upstream's `NativeVideoViewer` (tap to pause/resume,
-     X to stop); swiping away stops it. If your "autoplay videos" setting is off, tap play once more once it has loaded.
+   - **grid size:** pinch the album grid to change it; it follows your fingers and snaps to 3, 4 or 5 per row when you let
+     go. Remembered (`gridColumns` pref).
+   - **zoom:** pinch (either finger first) or double-tap a photo; one finger pans while zoomed. While zoomed, a drag that
+     starts on the very edge of the photo frame (about 30 px) swipes the carousel instead. `widgets/zoomable_photo.dart`
+     reads raw pointer events (no gesture arena), and drives the carousel by hand for edge drags. **Videos:** tap play to
+     play in place with upstream's `NativeVideoViewer` (tap to pause/resume, X to stop); swiping away stops it. If your
+     "autoplay videos" setting is off, tap play once more once it has loaded.
+   - **favorite bubble:** a heart at the bottom right of each photo toggles favorite (instant, reverted if refused).
+   - **continue later:** the start screen offers "Where you left off" per order (taken / modified / added). The app saves
+     the timestamp of the last photo you filed, trashed or skipped (swiping past does not count; it only moves forward in the
+     chosen direction), so it still works if that photo is deleted. It continues with the first photo after that time.
    - **reorder** (arrows icon in the app bar): long press a tile and drag; dragging near the top/bottom edge scrolls the grid.
      The arrangement is saved; albums you have never arranged (new ones) show first.
    - **undo** (app bar) reverts the last decision (albums, or restores from trash) and goes back to that photo.
@@ -221,7 +229,7 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
 - `data/album_sorter_sql.dart`: ids of the photos in order (same filters as the Photos tab) and album membership.
   `data/app_album_sorter_ops.dart` implements the ops with the app's own services (album notifier, `RemoteAlbumService.removeAssets`,
   `AssetService.trash/restoreTrash`), so the rest of the app stays in step.
-- Prefs (order, direction, album arrangement, grid columns): one JSON row in the `settings` table, key `fork.album_sorter.prefs`.
+- Prefs (order, direction, album arrangement, grid columns, per-order resume timestamps): one JSON row in the `settings` table, key `fork.album_sorter.prefs`.
 - Screens are opened with a plain `MaterialPageRoute` on the root navigator: no new auto_route route, no codegen.
 
 ### Upstream hook points

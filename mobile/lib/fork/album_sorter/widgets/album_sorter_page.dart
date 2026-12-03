@@ -32,7 +32,7 @@ class AlbumSorterPage extends ConsumerStatefulWidget {
   ConsumerState<AlbumSorterPage> createState() => _AlbumSorterPageState();
 }
 
-class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with SingleTickerProviderStateMixin {
   static const double _fraction = 0.88;
 
   late final Future<SorterSession> _loading;
@@ -42,17 +42,26 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
   bool _wasDone = false;
   bool _reorder = false;
   int _columns = 3;
+
+  // Pinching the album grid: [_pinch] is the live size factor, snapped to 3/4/5 per row when the fingers lift.
+  final Map<int, Offset> _gridPointers = {};
+  final ValueNotifier<double> _pinch = ValueNotifier(1);
+  late final AnimationController _snap = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
+  double _pinchStartDist = 0;
+  bool _pinching = false;
   final ValueNotifier<bool> _zoomed = ValueNotifier(false);
 
   final GlobalKey _gridKey = GlobalKey();
   final ScrollController _gridScroll = ScrollController();
   Timer? _autoScroll;
   double _dragY = 0;
+  double _snapFrom = 1;
 
   @override
   void initState() {
     super.initState();
     _loading = _load();
+    _snap.addListener(() => _pinch.value = _snapFrom + (1 - _snapFrom) * Curves.easeOut.transform(_snap.value));
   }
 
   Future<SorterSession> _load() async {
@@ -74,6 +83,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
       startIndex: start,
       trashEnabled: ref.read(serverInfoProvider).serverFeatures.trash,
       onError: _showError,
+      onProgress: (id) => unawaited(_remember(ops, id)),
     );
     await session.start();
     if (!mounted) {
@@ -88,12 +98,67 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
     return session;
   }
 
-  /// Cycles the grid between 3, 4 and 5 albums per row and remembers the choice.
-  void _cycleColumns() {
-    setState(() => _columns = _columns >= 5 ? 3 : _columns + 1);
-    final columns = _columns;
+  /// Remembers the time of the photo just dealt with, so the next session can continue after it.
+  Future<void> _remember(AppAlbumSorterOps ops, String assetId) async {
+    try {
+      final ms = await ops.timeOf(assetId, widget.config.field);
+      if (ms != null) {
+        await ops.saveResume(widget.config.field, widget.config.ascending, ms);
+      }
+    } catch (_) {
+      // Not being able to remember a position must never get in the way of sorting.
+    }
+  }
+
+  void _saveColumns(int columns) {
     final store = AlbumSorterStore(ref.read(driftProvider));
     unawaited(store.load().then((p) => store.save(p.copyWith(gridColumns: columns))).catchError((Object _) {}));
+  }
+
+  void _gridDown(PointerDownEvent e) {
+    if (_reorder) {
+      return;
+    }
+    _gridPointers[e.pointer] = e.localPosition;
+    if (_gridPointers.length == 2) {
+      _snap.stop();
+      final pts = _gridPointers.values.toList();
+      _pinchStartDist = max((pts[0] - pts[1]).distance, 1);
+      _pinch.value = 1;
+      setState(() => _pinching = true);
+    }
+  }
+
+  void _gridMove(PointerMoveEvent e) {
+    if (!_gridPointers.containsKey(e.pointer)) {
+      return;
+    }
+    _gridPointers[e.pointer] = e.localPosition;
+    if (_pinching && _gridPointers.length >= 2) {
+      final pts = _gridPointers.values.toList();
+      // Tiles are 3/5 to 3/3 of their 3-column size at the extremes; allow a little extra for a rubber-band feel.
+      _pinch.value = ((pts[0] - pts[1]).distance / _pinchStartDist).clamp(0.5, 1.9);
+    }
+  }
+
+  void _gridUp(PointerEvent e) {
+    _gridPointers.remove(e.pointer);
+    if (_pinching && _gridPointers.length < 2) {
+      final ratio = _pinch.value;
+      final columns = (_columns / ratio).round().clamp(3, 5);
+      // Carry on from the size the tiles have now, so the snap looks continuous.
+      _snapFrom = ratio * columns / _columns;
+      final changed = columns != _columns;
+      setState(() {
+        _columns = columns;
+        _pinching = false;
+      });
+      _pinch.value = _snapFrom;
+      unawaited(_snap.forward(from: 0));
+      if (changed) {
+        _saveColumns(columns);
+      }
+    }
   }
 
   void _showError(String message) {
@@ -128,6 +193,8 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
     _autoScroll?.cancel();
     _gridScroll.dispose();
     _zoomed.dispose();
+    _pinch.dispose();
+    _snap.dispose();
     _session?.removeListener(_onSession);
     _session?.dispose();
     _page?.dispose();
@@ -198,11 +265,6 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
           else ...[
             IconButton(icon: const Icon(Icons.undo_rounded), tooltip: 'Undo', onPressed: s.canUndo ? s.undo : null),
             IconButton(
-              icon: Icon(_columns == 3 ? Icons.grid_view_rounded : _columns == 4 ? Icons.apps_rounded : Icons.view_comfy_rounded),
-              tooltip: 'Albums per row: $_columns',
-              onPressed: _cycleColumns,
-            ),
-            IconButton(
               icon: const Icon(Icons.swap_vert_rounded),
               tooltip: 'Reorder albums',
               onPressed: s.isDone ? null : () => setState(() => _reorder = true),
@@ -245,7 +307,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-              child: _SorterPhoto(index: i, session: session, zoomed: _zoomed),
+              child: _SorterPhoto(index: i, session: session, zoomed: _zoomed, pager: page),
             ),
           ),
         ),
@@ -279,53 +341,72 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
     final scheme = Theme.of(context).colorScheme;
     final albums = s.albums;
     final selected = s.currentId == null ? const <String>{} : s.selectedFor(s.currentId!);
+    final spacing = _columns == 3 ? 8.0 : 6.0;
 
-    final specials = _reorder
-        ? const <Widget>[]
-        : <Widget>[
-            _ActionTile(icon: Icons.add_rounded, label: 'New album', compact: _columns, onTap: () => _newAlbum(s)),
-            if (s.trashEnabled)
-              _ActionTile(
-                icon: Icons.delete_outline_rounded,
-                label: 'Trash',
-                color: scheme.error,
-                compact: _columns,
-                onTap: multi
+    // The first row never scrolls away and shares the width between its tiles.
+    final actions = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      child: SizedBox(
+        height: 60,
+        child: Row(
+          children: [
+            Expanded(
+              child: _ActionTile(
+                icon: Icons.add_rounded,
+                label: 'New album',
+                compact: 4,
+                onTap: _reorder ? null : () => _newAlbum(s),
+              ),
+            ),
+            if (s.trashEnabled) ...[
+              SizedBox(width: spacing),
+              Expanded(
+                child: _ActionTile(
+                  icon: Icons.delete_outline_rounded,
+                  label: 'Trash',
+                  color: scheme.error,
+                  compact: 4,
+                  onTap: multi || _reorder
+                      ? null
+                      : () {
+                          unawaited(HapticFeedback.mediumImpact());
+                          s.trash();
+                        },
+                ),
+              ),
+            ],
+            SizedBox(width: spacing),
+            Expanded(
+              child: _ActionTile(
+                icon: Icons.skip_next_rounded,
+                label: 'Skip',
+                compact: 4,
+                onTap: multi || _reorder
                     ? null
                     : () {
-                        unawaited(HapticFeedback.mediumImpact());
-                        s.trash();
+                        unawaited(HapticFeedback.selectionClick());
+                        s.skip();
                       },
               ),
-            _ActionTile(
-              icon: Icons.skip_next_rounded,
-              label: 'Skip',
-              compact: _columns,
-              onTap: multi
-                  ? null
-                  : () {
-                      unawaited(HapticFeedback.selectionClick());
-                      s.skip();
-                    },
             ),
-          ];
+          ],
+        ),
+      ),
+    );
 
-    return GridView.builder(
+    final grid = GridView.builder(
       key: _gridKey,
       controller: _gridScroll,
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      physics: _pinching ? const NeverScrollableScrollPhysics() : null,
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: _columns,
-        mainAxisSpacing: _columns == 3 ? 8 : 6,
-        crossAxisSpacing: _columns == 3 ? 8 : 6,
+        mainAxisSpacing: spacing,
+        crossAxisSpacing: spacing,
         childAspectRatio: _columns == 3 ? 1.15 : 1,
       ),
-      itemCount: specials.length + albums.length,
-      itemBuilder: (context, i) {
-        if (i < specials.length) {
-          return specials[i];
-        }
-        final albumIndex = i - specials.length;
+      itemCount: albums.length,
+      itemBuilder: (context, albumIndex) {
         final album = albums[albumIndex];
         final tile = _AlbumTile(
           key: ValueKey(album.id),
@@ -347,6 +428,28 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
         );
         return _reorder ? _draggable(s, album, albumIndex, tile) : tile;
       },
+    );
+
+    return Column(
+      children: [
+        actions,
+        Expanded(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _gridDown,
+            onPointerMove: _gridMove,
+            onPointerUp: _gridUp,
+            onPointerCancel: _gridUp,
+            child: ClipRect(
+              child: ValueListenableBuilder<double>(
+                valueListenable: _pinch,
+                child: grid,
+                builder: (context, scale, child) => Transform.scale(scale: scale, alignment: Alignment.topCenter, child: child),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -422,8 +525,9 @@ class _SorterPhoto extends ConsumerStatefulWidget {
   final int index;
   final SorterSession session;
   final ValueNotifier<bool> zoomed;
+  final PageController pager;
 
-  const _SorterPhoto({required this.index, required this.session, required this.zoomed});
+  const _SorterPhoto({required this.index, required this.session, required this.zoomed, required this.pager});
 
   @override
   ConsumerState<_SorterPhoto> createState() => _SorterPhotoState();
@@ -465,9 +569,10 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
                   else if (asset != null)
                     ZoomablePhoto(
                       active: active,
-                      onZoomChanged: (z) {
-                        if (active || !z) {
-                          widget.zoomed.value = z;
+                      pager: widget.pager,
+                      onBlockPaging: (blocked) {
+                        if (active || !blocked) {
+                          widget.zoomed.value = blocked;
                         }
                       },
                       child: image,
@@ -519,6 +624,18 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
                     ),
                   if (asset != null)
                     Positioned(
+                      right: 12,
+                      bottom: 10,
+                      child: _FavoriteBubble(
+                        favorite: session.isFavorite(assetId, asset.isFavorite),
+                        onTap: () {
+                          unawaited(HapticFeedback.selectionClick());
+                          session.toggleFavorite(assetId, session.isFavorite(assetId, asset.isFavorite));
+                        },
+                      ),
+                    ),
+                  if (asset != null)
+                    Positioned(
                       left: 12,
                       bottom: 10,
                       child: IgnorePointer(
@@ -540,6 +657,33 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
           },
         );
       },
+    );
+  }
+}
+
+class _FavoriteBubble extends StatelessWidget {
+  final bool favorite;
+  final VoidCallback onTap;
+
+  const _FavoriteBubble({required this.favorite, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.black54,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Icon(
+            favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            size: 26,
+            color: favorite ? Colors.redAccent : Colors.white,
+          ),
+        ),
+      ),
     );
   }
 }
