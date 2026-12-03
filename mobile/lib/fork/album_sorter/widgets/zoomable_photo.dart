@@ -6,22 +6,20 @@ enum _Mode { none, pan, page }
 
 /// A carousel photo that zooms with two fingers, a double tap, and pans with one finger while zoomed.
 ///
-/// It reads raw pointer events instead of joining the gesture arena, so a pinch works whichever finger lands first (the
-/// carousel's swipe cannot steal it). While the photo is zoomed in, dragging that starts on its very edge swipes the
-/// carousel instead of panning the photo.
+/// The carousel itself never scrolls by its own gesture handling: this widget reads raw pointer events and moves the
+/// carousel by hand for a one-finger drag (anywhere at normal size, only from the very edge of the frame while zoomed).
+/// So a second finger arriving at any moment, even in the middle of a swipe, simply turns the gesture into a pinch: the
+/// carousel glides back to the photo and the zoom takes over.
 class ZoomablePhoto extends StatefulWidget {
   final Widget child;
 
   /// The carousel, driven by hand for edge drags while the photo is zoomed.
   final PageController? pager;
 
-  /// Called with true while the photo is zoomed in or being pinched, i.e. while the carousel must not swipe by itself.
-  final ValueChanged<bool> onBlockPaging;
-
   /// Zoom resets once this turns false (the photo is no longer the current one).
   final bool active;
 
-  const ZoomablePhoto({super.key, required this.child, required this.pager, required this.onBlockPaging, required this.active});
+  const ZoomablePhoto({super.key, required this.child, required this.pager, required this.active});
 
   @override
   State<ZoomablePhoto> createState() => _ZoomablePhotoState();
@@ -37,10 +35,10 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
   double _scale = 1;
   Offset _offset = Offset.zero;
   Size _size = Size.zero;
-  bool _blocked = false;
-
   _Mode _mode = _Mode.none;
   double _pageDx = 0;
+  double _pageStartPixels = 0;
+  VelocityTracker? _velocity;
 
   double _pinchStartDist = 1;
   double _pinchStartScale = 1;
@@ -67,7 +65,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
         _scale = _animFromScale + (_animToScale - _animFromScale) * t;
         _offset = Offset.lerp(_animFromOffset, _animToOffset, t)!;
       });
-      _report();
     });
   }
 
@@ -80,11 +77,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
       _scale = 1;
       _offset = Offset.zero;
       _mode = _Mode.none;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _report();
-        }
-      });
     }
   }
 
@@ -92,14 +84,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
   void dispose() {
     _anim.dispose();
     super.dispose();
-  }
-
-  void _report() {
-    final blocked = _scale > 1.02 || _pointers.length >= 2;
-    if (blocked != _blocked) {
-      _blocked = blocked;
-      widget.onBlockPaging(blocked);
-    }
   }
 
   Offset _clampOffset(Offset o, double scale) {
@@ -122,19 +106,22 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
   // ------------------------------------------------------------------ pointers
 
   void _down(PointerDownEvent e) {
-    if (!widget.active) {
-      return;
-    }
     _anim.stop();
     _pointers[e.pointer] = e.localPosition;
     if (_pointers.length == 1) {
+      _velocity = VelocityTracker.withKind(e.kind)..addPosition(e.timeStamp, e.position);
+      final pager = widget.pager;
+      _pageStartPixels = pager != null && pager.hasClients ? pager.position.pixels : 0;
       _downPos = e.localPosition;
       _downAt = DateTime.now();
       _moved = false;
       _multi = false;
       _pageDx = 0;
-      _mode = _scale > 1.02 ? (_nearEdge(e.localPosition) ? _Mode.page : _Mode.pan) : _Mode.none;
-    } else if (_pointers.length == 2) {
+      _mode = _scale > 1.02 && widget.active && !_nearEdge(e.localPosition) ? _Mode.pan : _Mode.page;
+    } else if (_pointers.length == 2 && widget.active) {
+      if (_mode == _Mode.page) {
+        _glideBack();
+      }
       _multi = true;
       _mode = _Mode.none;
       final pts = _pointers.values.toList();
@@ -143,7 +130,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
       final focal = (pts[0] + pts[1]) / 2;
       _pinchContent = (focal - _offset) / _scale;
     }
-    _report();
   }
 
   void _move(PointerMoveEvent e) {
@@ -154,7 +140,8 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     if ((e.localPosition - _downPos).distance > 18) {
       _moved = true;
     }
-    if (_pointers.length >= 2) {
+    _velocity?.addPosition(e.timeStamp, e.position);
+    if (_pointers.length >= 2 && widget.active) {
       final pts = _pointers.values.toList();
       final scale = (_pinchStartScale * (pts[0] - pts[1]).distance / _pinchStartDist).clamp(1.0, _maxScale);
       final focal = (pts[0] + pts[1]) / 2;
@@ -162,7 +149,8 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
         _scale = scale;
         _offset = _clampOffset(focal - _pinchContent * scale, scale);
       });
-      _report();
+    } else if (_pointers.length >= 2) {
+      // A pinch on a neighbouring photo is ignored.
     } else if (_mode == _Mode.pan) {
       setState(() => _offset = _clampOffset(_offset + e.delta, _scale));
     } else if (_mode == _Mode.page) {
@@ -179,11 +167,10 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     if (_pointers.isNotEmpty) {
       // Went from two fingers to one: carry on panning with the remaining finger if zoomed.
       _mode = _scale > 1.02 ? _Mode.pan : _Mode.none;
-      _report();
       return;
     }
     if (_mode == _Mode.page) {
-      _settlePage();
+      _settlePage(_velocity?.getVelocity().pixelsPerSecond.dx ?? 0);
     }
     _mode = _Mode.none;
     if (_multi && _scale < 1.08) {
@@ -192,7 +179,6 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     if (e is PointerUpEvent && wasSingle && !_multi && !_moved && DateTime.now().difference(_downAt).inMilliseconds < 300) {
       _tap(e.localPosition);
     }
-    _report();
   }
 
   void _tap(Offset p) {
@@ -224,15 +210,33 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     position.jumpTo((position.pixels - dx).clamp(position.minScrollExtent, position.maxScrollExtent));
   }
 
-  void _settlePage() {
+  /// A second finger arrived in the middle of a swipe: bring the carousel back to the photo being zoomed.
+  void _glideBack() {
+    final pager = widget.pager;
+    if (pager == null || !pager.hasClients) {
+      return;
+    }
+    final position = pager.position;
+    position.animateTo(_pageStartPixels, duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
+  }
+
+  void _settlePage(double velocityX) {
     final pager = widget.pager;
     if (pager == null || !pager.hasClients) {
       return;
     }
     final position = pager.position;
     final extent = position.viewportDimension * pager.viewportFraction;
-    final start = ((position.pixels + _pageDx) / extent).round();
-    final target = _pageDx < -40 ? start + 1 : (_pageDx > 40 ? start - 1 : start);
+    final start = (_pageStartPixels / extent).round();
+    final shown = position.pixels / extent;
+    var target = shown.round();
+    if (velocityX < -600 || _pageDx < -extent * 0.15) {
+      target = max(target, start + 1);
+    } else if (velocityX > 600 || _pageDx > extent * 0.15) {
+      target = min(target, start - 1);
+    } else {
+      target = start;
+    }
     final pixels = (target * extent).clamp(position.minScrollExtent, position.maxScrollExtent);
     position.animateTo(pixels, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
   }

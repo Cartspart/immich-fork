@@ -94,6 +94,9 @@ class SorterSession extends ChangeNotifier {
   bool get isDone => _index >= ids.length;
   String? get currentId => isDone ? null : ids[_index];
   bool get multiSelect => _multi;
+
+  /// How many albums are ticked while multi-selecting.
+  int get pendingCount => _multi ? _pending.length : 0;
   bool get canUndo => _undo.isNotEmpty;
 
   /// Whether the photo is a favorite; [initial] is what the server data said when it was loaded.
@@ -149,6 +152,8 @@ class SorterSession extends ChangeNotifier {
     if (isDone) {
       return;
     }
+    _multi = false;
+    _pending = {};
     _setFlash('Skipped');
     _advance();
   }

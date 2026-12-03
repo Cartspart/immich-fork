@@ -204,11 +204,16 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
      trash) and **Skip** (rightmost). The tiles share the full width.
    - **trashed photos** are dimmed with a big red bin on them; tapping the bin takes the photo out of the trash again. Album
      taps are ignored on a trashed photo until it is restored.
-   - **grid size:** pinch the album grid to change it; it follows your fingers and snaps to 3, 4 or 5 per row when you let
-     go. Remembered (`gridColumns` pref).
-   - **zoom:** pinch (either finger first) or double-tap a photo; one finger pans while zoomed. While zoomed, a drag that
-     starts on the very edge of the photo frame (about 30 px) swipes the carousel instead. `widgets/zoomable_photo.dart`
-     reads raw pointer events (no gesture arena), and drives the carousel by hand for edge drags. **Videos:** tap play to
+   - while multi-selecting, once at least one album is ticked **Skip turns into a Done check mark** (applies and moves on);
+     with nothing ticked it is Skip again (which leaves multi-select).
+   - **grid size:** pinch the album grid like a phone gallery: tiles slide and resize continuously around the top-left tile
+     (the anchor), reflowing between rows, and snap to 3, 4 or 5 per row on release. Remembered (`gridColumns` pref). The
+     grid is laid out by hand (positioned tiles, only visible ones built) and scrolled by hand outside reorder mode, so a
+     second finger can turn a scroll into a pinch at any moment.
+   - **zoom:** pinch or double-tap a photo; one finger pans while zoomed. While zoomed, a drag that starts on the very edge
+     of the photo frame (about 30 px) swipes the carousel instead. `widgets/zoomable_photo.dart` reads raw pointer events
+     and moves the carousel by hand (its own scroll physics is off), so a second finger arriving mid-swipe turns the swipe
+     into a pinch: the carousel glides back to the photo and the zoom takes over. **Videos:** tap play to
      play in place with upstream's `NativeVideoViewer` (tap to pause/resume, X to stop); swiping away stops it. If your
      "autoplay videos" setting is off, tap play once more once it has loaded.
    - **favorite bubble:** a heart at the bottom right of each photo toggles favorite (instant, reverted if refused).

@@ -299,4 +299,18 @@ void main() {
     await settle();
     expect(seen, ['p2', 'p3', 'p4']);
   });
+
+  test('skip while multi-selecting leaves multi-select and changes nothing', () async {
+    final s = await session();
+    await s.longPressAlbum('cats');
+    expect(s.pendingCount, 1);
+    s.longPressAlbum('cats');
+    await settle();
+    expect(s.pendingCount, 0);
+    expect(s.multiSelect, isTrue);
+    s.skip();
+    expect(s.multiSelect, isFalse);
+    expect(s.index, 1);
+    expect(ops.calls, isEmpty);
+  });
 }
