@@ -1,3 +1,4 @@
+import 'package:immich_mobile/fork/backup_exclusions/widgets/excluded_photos_page.dart'; // FORK(backup-exclusions)
 import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
@@ -132,6 +133,7 @@ class _BackupPageState extends ConsumerState<BackupPage> {
               children: [
                 const SizedBox(height: 8),
                 const _BackupAlbumSelectionCard(),
+                const ExcludedPhotosTile(), // FORK(backup-exclusions)
                 if (selectedAlbum.isNotEmpty) ...[
                   const _TotalCard(),
                   const _BackupCard(),

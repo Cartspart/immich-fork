@@ -247,6 +247,36 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
 ### Tests
 `test/fork/album_sorter/album_sorter_logic_test.dart`, `sorter_session_test.dart`.
 
+## Backup exclusions ("do not back up" list)
+
+Keeps chosen phone photos from being backed up, even though they are in a backed-up album. Code: `mobile/lib/fork/backup_exclusions/`.
+
+- **The list** holds, per photo, only: the file checksum, the date it was added and the phone album name (display only). It lives
+  in the `settings` table (`fork.backup_exclusions`) and is what the backup queries read (local database only, no network).
+- **Server copy:** mirrored into the description of a hidden server album named `Not backed up list (do not delete)` using
+  existing album endpoints (no server change). Network use: one `GET /albums` per install to read it (backups stay paused
+  until that has happened, so a reinstall cannot upload excluded photos), and one `PATCH` per batch of changes (3 s debounce,
+  retried later if it fails). Nothing during normal backups.
+- **Hidden album:** filtered out of `RemoteAlbumRepository.getAll`, so it is not listed anywhere in the app.
+- **Empty trash:** if trashed server photos still exist on the phone in a backed-up album (and not in an excluded one), the
+  dialog shows them in a scrollable list with an "Exclude from backup" switch (on by default). They are added to the list
+  before the trash is emptied.
+- **Backup screen:** an "Excluded photos" row opens the list (thumbnail, album, date added, tap to view the phone copy, button to
+  allow backup again). Opening it also removes entries whose photo is no longer on the phone, but only when every phone
+  photo has been hashed and the library is not empty.
+- Editing a photo changes its checksum, so an edited copy is no longer excluded.
+
+Hooks in upstream files:
+
+| File | Hook |
+|---|---|
+| `infrastructure/repositories/backup.repository.dart` | `getCandidates` returns nothing until the list was initialised and skips excluded checksums; `getAllCounts` skips them too (`json_each(?4)`) |
+| `infrastructure/repositories/remote_album.repository.dart` | `getAll` hides the list album |
+| `providers/backup/backup.provider.dart` | `ensureInitialized` before foreground backup and before the iOS background sequence |
+| `domain/services/background_worker.service.dart` | `ensureInitialized` before the Android background backup |
+| `presentation/pages/trash.page.dart` | "Empty trash" tries the fork dialog first |
+| `pages/backup/backup.page.dart` | one `ExcludedPhotosTile` row |
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

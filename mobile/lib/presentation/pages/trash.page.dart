@@ -2,6 +2,7 @@ import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/fork/backup_exclusions/widgets/empty_trash_dialog.dart'; // FORK(backup-exclusions)
 import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_services.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/fork/timeline_view/widgets/timeline_view_buttons.dart'; // FORK(timeline-view)
@@ -114,14 +115,20 @@ class _TrashKebabMenu extends ConsumerWidget {
         BaseActionButton(
           label: context.t.empty_trash,
           iconData: Icons.delete_forever_outlined,
-          onPressed: () => _confirmAndRun(
-            context,
-            ref,
-            title: context.t.empty_trash,
-            content: context.t.empty_trash_confirmation,
-            action: ref.read(actionProvider.notifier).emptyTrash,
-            successMsg: (count) => context.t.assets_permanently_deleted_count(count: count),
-          ),
+          onPressed: () async {
+            // FORK(backup-exclusions): offers "Exclude from backup" when trashed photos are still in synced phone albums
+            if (await showEmptyTrashWithExclusion(context, ref) || !context.mounted) {
+              return;
+            }
+            await _confirmAndRun(
+              context,
+              ref,
+              title: context.t.empty_trash,
+              content: context.t.empty_trash_confirmation,
+              action: ref.read(actionProvider.notifier).emptyTrash,
+              successMsg: (count) => context.t.assets_permanently_deleted_count(count: count),
+            );
+          },
           menuItem: true,
         ),
         BaseActionButton(

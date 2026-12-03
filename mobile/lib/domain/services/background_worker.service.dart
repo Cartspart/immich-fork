@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
 import 'package:background_downloader/background_downloader.dart';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -297,6 +298,7 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
         return false;
       }
 
+      await _ref?.read(backupExclusionServiceProvider).ensureInitialized(); // FORK(backup-exclusions)
       final uploadService = _ref?.read(foregroundUploadServiceProvider);
       var failed = 0;
       await uploadService?.uploadCandidates(

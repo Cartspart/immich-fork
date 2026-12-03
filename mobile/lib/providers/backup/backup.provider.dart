@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
+
 import 'package:flutter/foundation.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -54,11 +56,17 @@ final backupProvider = StateNotifierProvider<BackupNotifier, BackupState>((ref) 
     ref.watch(foregroundUploadServiceProvider),
     ref.watch(backgroundUploadServiceProvider),
     UploadSpeedManager(),
+    () => ref.read(backupExclusionServiceProvider).ensureInitialized(), // FORK(backup-exclusions)
   );
 });
 
 class BackupNotifier extends StateNotifier<BackupState> {
-  BackupNotifier(this._foregroundUploadService, this._backgroundUploadService, this._uploadSpeedManager)
+  BackupNotifier(
+    this._foregroundUploadService,
+    this._backgroundUploadService,
+    this._uploadSpeedManager, [
+    this._ensureExclusions, // FORK(backup-exclusions): optional, so upstream's tests still construct it
+  ])
     : super(
         const BackupState(
           totalCount: 0,
@@ -74,6 +82,7 @@ class BackupNotifier extends StateNotifier<BackupState> {
   final ForegroundUploadService _foregroundUploadService;
   final BackgroundUploadService _backgroundUploadService;
   final UploadSpeedManager _uploadSpeedManager;
+  final Future<bool> Function()? _ensureExclusions; // FORK(backup-exclusions)
   Completer<void>? _cancelToken;
 
   final _logger = Logger("BackupNotifier");
@@ -139,6 +148,8 @@ class BackupNotifier extends StateNotifier<BackupState> {
     if (CurrentPlatform.isIOS) {
       await _backgroundUploadService.cancel();
     }
+
+    await _ensureExclusions?.call(); // FORK(backup-exclusions): read the "do not back up" list once per install
 
     // Re-baseline the counters against the same DB read that feeds this run's candidate list,
     // otherwise a resume counts duplicate successes against the old baseline (#26215).
@@ -271,6 +282,7 @@ class BackupNotifier extends StateNotifier<BackupState> {
     _logger.info("Found ${tasks.length} pending tasks");
 
     if (tasks.isEmpty) {
+      await _ensureExclusions?.call(); // FORK(backup-exclusions)
       if (!await remoteSync) {
         _logger.warning("Remote sync did not complete successfully, skipping new upload");
         return;

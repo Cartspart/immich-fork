@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert'; // FORK(backup-exclusions)
 
 import 'package:drift/drift.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
@@ -6,6 +7,7 @@ import 'package:immich_mobile/data/db/main/table/local/album_asset.drift.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.dart';
 import 'package:immich_mobile/domain/models/album/local_album.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_store.dart'; // FORK(backup-exclusions)
 import 'package:immich_mobile/infrastructure/repositories/backup.repository.drift.dart';
 
 @DriftAccessor()
@@ -56,9 +58,11 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
             INNER JOIN main.local_album_entity la on laa.album_id = la.id
             WHERE laa.asset_id = lae.id
                 AND la.backup_selection = ?3
-        );
+        )
+        AND (lae.checksum IS NULL OR lae.checksum NOT IN (SELECT value FROM json_each(?4))); -- FORK(backup-exclusions)
       ''';
 
+    final excludedJson = jsonEncode((await BackupExclusionStore(_db).load()).checksums.toList()); // FORK(backup-exclusions)
     final row = await _db
         .customSelect(
           sql,
@@ -66,6 +70,7 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
             Variable.withString(userId),
             Variable.withInt(BackupSelection.selected.index),
             Variable.withInt(BackupSelection.excluded.index),
+            Variable.withString(excludedJson), // FORK(backup-exclusions)
           ],
           readsFrom: {_db.localAlbumAssetEntity, _db.localAlbumEntity, _db.localAssetEntity, _db.remoteAssetEntity},
         )
@@ -80,6 +85,14 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
   }
 
   Future<List<LocalAsset>> getCandidates(String userId, {bool onlyHashed = true}) async {
+    // FORK(backup-exclusions): photos on the "do not back up" list are never candidates. Until the server copy of the
+    // list has been read once on this install, nothing is uploaded (so a reinstall can't upload excluded photos).
+    final exclusions = await BackupExclusionStore(_db).load();
+    if (!exclusions.initialized) {
+      return [];
+    }
+    final excludedChecksums = exclusions.checksums.toList();
+
     final selectedAlbumIds = _db.localAlbumEntity.selectOnly(distinct: true)
       ..addColumns([_db.localAlbumEntity.id])
       ..where(_db.localAlbumEntity.backupSelection.equalsValue(BackupSelection.selected));
@@ -102,7 +115,8 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
                   _db.remoteAssetEntity.checksum.equalsExp(lae.checksum) & _db.remoteAssetEntity.ownerId.equals(userId),
                 ),
             ) &
-            lae.id.isNotInQuery(_getExcludedSubquery()),
+            lae.id.isNotInQuery(_getExcludedSubquery()) &
+            (excludedChecksums.isEmpty ? const Constant(true) : (lae.checksum.isNull() | lae.checksum.isNotIn(excludedChecksums))), // FORK(backup-exclusions)
       )
       ..orderBy([(localAsset) => OrderingTerm.desc(localAsset.createdAt)]);
 
