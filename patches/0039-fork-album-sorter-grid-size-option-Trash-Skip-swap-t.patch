@@ -1,0 +1,756 @@
+From 3e49be167e91f6d2daeadb8173ffbbfedf1193d7 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Thu, 3 Dec 2026 02:54:19 +0000
+Subject: [PATCH] fork(album-sorter): grid size option, Trash/Skip swap,
+ trashed marker with untrash, pinch zoom, inline video
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/fork/FORK_CHANGES.md               |  12 +-
+ .../album_sorter/logic/sorter_session.dart    |  36 ++-
+ .../model/album_sorter_models.dart            |  34 ++-
+ .../widgets/album_sorter_page.dart            | 264 ++++++++++++++----
+ .../album_sorter/widgets/zoomable_photo.dart  |  96 +++++++
+ .../album_sorter/sorter_session_test.dart     |  27 ++
+ 6 files changed, 395 insertions(+), 74 deletions(-)
+ create mode 100644 mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart
+
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index c9b2839..ee04029 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -200,7 +200,13 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
+    - **long press** an album: multi-select mode (ticks the albums the photo is already in); tap albums to tick/untick, then
+      the check mark applies all changes and moves on (the X cancels).
+    - first tiles: **New album** (asks for a name, creates it with the photo, adds its tile; while multi-selecting it is just
+-     ticked), **Skip**, **Trash** (Immich's trash, never a permanent delete; hidden if the server has no trash).
++     ticked), **Trash** (Immich's trash, never a permanent delete; hidden if the server has no trash) and **Skip** (rightmost).
++   - **trashed photos** are dimmed with a big red bin on them; tapping the bin takes the photo out of the trash again. Album
++     taps are ignored on a trashed photo until it is restored.
++   - **grid size** button (app bar): cycles 3 / 4 / 5 albums per row, remembered (`gridColumns` pref).
++   - **zoom:** pinch or double-tap a photo to zoom and pan (`widgets/zoomable_photo.dart`); swiping between photos is paused
++     while zoomed. **Videos:** tap the play button to play in place with upstream's `NativeVideoViewer` (tap to pause/resume,
++     X to stop); swiping away stops it. If your "autoplay videos" setting is off, tap play once more once it has loaded.
+    - **reorder** (arrows icon in the app bar): long press a tile and drag; dragging near the top/bottom edge scrolls the grid.
+      The arrangement is saved; albums you have never arranged (new ones) show first.
+    - **undo** (app bar) reverts the last decision (albums, or restores from trash) and goes back to that photo.
+@@ -215,7 +221,7 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
+ - `data/album_sorter_sql.dart`: ids of the photos in order (same filters as the Photos tab) and album membership.
+   `data/app_album_sorter_ops.dart` implements the ops with the app's own services (album notifier, `RemoteAlbumService.removeAssets`,
+   `AssetService.trash/restoreTrash`), so the rest of the app stays in step.
+-- Prefs (order, direction, album arrangement): one JSON row in the `settings` table, key `fork.album_sorter.prefs`.
++- Prefs (order, direction, album arrangement, grid columns): one JSON row in the `settings` table, key `fork.album_sorter.prefs`.
+ - Screens are opened with a plain `MaterialPageRoute` on the root navigator: no new auto_route route, no codegen.
+ 
+ ### Upstream hook points
+@@ -223,6 +229,8 @@ A button (stacked-cards icon) in the Albums tab app bar opens the **Album sorter
+ |---|---|
+ | `presentation/pages/album.page.dart` | one `IconButton` in the app bar `actions` calling `openAlbumSorter(context)` + 1 import |
+ 
++(The sorter also reuses, unchanged, upstream's `NativeVideoViewer` and `videoPlayerProvider`.)
++
+ ### Tests
+ `test/fork/album_sorter/album_sorter_logic_test.dart`, `sorter_session_test.dart`.
+ 
+diff --git a/mobile/lib/fork/album_sorter/logic/sorter_session.dart b/mobile/lib/fork/album_sorter/logic/sorter_session.dart
+index 929158c..5d838b5 100644
+--- a/mobile/lib/fork/album_sorter/logic/sorter_session.dart
++++ b/mobile/lib/fork/album_sorter/logic/sorter_session.dart
+@@ -74,6 +74,7 @@ class SorterSession extends ChangeNotifier {
+   bool _multi = false;
+   Set<String> _pending = {};
+   final List<_Undo> _undo = [];
++  final Set<String> _trashed = {};
+   int _sorted = 0;
+   String? _flash;
+   int _flashSerial = 0;
+@@ -89,6 +90,9 @@ class SorterSession extends ChangeNotifier {
+   bool get multiSelect => _multi;
+   bool get canUndo => _undo.isNotEmpty;
+ 
++  /// Whether [assetId] was moved to the trash in this session (and not restored since).
++  bool isTrashed(String assetId) => _trashed.contains(assetId);
++
+   /// Photos that were put in an album or trashed (skips do not count).
+   int get sortedCount => _sorted;
+ 
+@@ -136,6 +140,11 @@ class SorterSession extends ChangeNotifier {
+     if (id == null) {
+       return;
+     }
++    if (_trashed.contains(id)) {
++      _setFlash('In the trash: tap the bin to restore');
++      _changed();
++      return;
++    }
+     await _ensureLoaded(id);
+     if (id != currentId) {
+       return; // swiped away while loading
+@@ -157,6 +166,11 @@ class SorterSession extends ChangeNotifier {
+     if (id == null) {
+       return;
+     }
++    if (_trashed.contains(id)) {
++      _setFlash('In the trash: tap the bin to restore');
++      _changed();
++      return;
++    }
+     await _ensureLoaded(id);
+     if (id != currentId) {
+       return;
+@@ -266,13 +280,32 @@ class SorterSession extends ChangeNotifier {
+     if (id == null || !trashEnabled) {
+       return;
+     }
++    if (_trashed.contains(id)) {
++      return;
++    }
+     _undo.add(_Undo(index: _index, assetId: id, trashed: true));
+-    _send(() => ops.trash(id), revert: () {}, failure: "Couldn't move the photo to the trash");
++    _trashed.add(id);
++    _send(() => ops.trash(id), revert: () => _trashed.remove(id), failure: "Couldn't move the photo to the trash");
+     _sorted++;
+     _setFlash('Moved to trash');
+     _advance();
+   }
+ 
++  /// Takes a photo marked as trashed back out of the trash (tapping the red bin on it).
++  void untrash(String assetId) {
++    if (!_trashed.remove(assetId)) {
++      return;
++    }
++    final at = _undo.lastIndexWhere((u) => u.assetId == assetId && u.trashed);
++    if (at >= 0) {
++      _undo.removeAt(at);
++    }
++    _sorted = max(0, _sorted - 1);
++    _setFlash('Restored from trash');
++    _send(() => ops.restore(assetId), revert: () => _trashed.add(assetId), failure: "Couldn't restore the photo");
++    _changed();
++  }
++
+   /// Reverts the last decision and goes back to that photo.
+   void undo() {
+     if (_undo.isEmpty) {
+@@ -292,6 +325,7 @@ class SorterSession extends ChangeNotifier {
+       _send(() => ops.addToAlbum(albumId, entry.assetId), revert: () {}, failure: "Couldn't undo the album change");
+     }
+     if (entry.trashed) {
++      _trashed.remove(entry.assetId);
+       _send(() => ops.restore(entry.assetId), revert: () {}, failure: "Couldn't restore the photo from the trash");
+     }
+     if (entry.added.isNotEmpty || entry.trashed) {
+diff --git a/mobile/lib/fork/album_sorter/model/album_sorter_models.dart b/mobile/lib/fork/album_sorter/model/album_sorter_models.dart
+index 0c5d503..8ae144a 100644
+--- a/mobile/lib/fork/album_sorter/model/album_sorter_models.dart
++++ b/mobile/lib/fork/album_sorter/model/album_sorter_models.dart
+@@ -48,15 +48,30 @@ class AlbumSorterPrefs {
+   /// Album ids in the order the user arranged the grid. Albums not listed here are new and shown first.
+   final List<String> albumOrder;
+ 
+-  const AlbumSorterPrefs({this.field = SorterOrderField.taken, this.ascending = false, this.albumOrder = const []});
+-
+-  AlbumSorterPrefs copyWith({SorterOrderField? field, bool? ascending, List<String>? albumOrder}) => AlbumSorterPrefs(
+-    field: field ?? this.field,
+-    ascending: ascending ?? this.ascending,
+-    albumOrder: albumOrder ?? this.albumOrder,
+-  );
+-
+-  Map<String, Object> toJson() => {'field': field.name, 'ascending': ascending, 'albumOrder': albumOrder};
++  /// Album tiles per row in the sorting grid (3 to 5).
++  final int gridColumns;
++
++  const AlbumSorterPrefs({
++    this.field = SorterOrderField.taken,
++    this.ascending = false,
++    this.albumOrder = const [],
++    this.gridColumns = 3,
++  });
++
++  AlbumSorterPrefs copyWith({SorterOrderField? field, bool? ascending, List<String>? albumOrder, int? gridColumns}) =>
++      AlbumSorterPrefs(
++        field: field ?? this.field,
++        ascending: ascending ?? this.ascending,
++        albumOrder: albumOrder ?? this.albumOrder,
++        gridColumns: gridColumns ?? this.gridColumns,
++      );
++
++  Map<String, Object> toJson() => {
++    'field': field.name,
++    'ascending': ascending,
++    'albumOrder': albumOrder,
++    'gridColumns': gridColumns,
++  };
+ 
+   /// Tolerant of missing or corrupt data: anything unreadable falls back to the default for that value.
+   factory AlbumSorterPrefs.fromJson(Object? json) {
+@@ -69,6 +84,7 @@ class AlbumSorterPrefs {
+       field: field,
+       ascending: json['ascending'] == true,
+       albumOrder: order is List ? order.whereType<String>().toList() : const [],
++      gridColumns: json['gridColumns'] is int ? (json['gridColumns'] as int).clamp(3, 5) : 3,
+     );
+   }
+ }
+diff --git a/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart b/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart
+index 5e5a719..5720082 100644
+--- a/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart
++++ b/mobile/lib/fork/album_sorter/widgets/album_sorter_page.dart
+@@ -10,6 +10,9 @@ import 'package:immich_mobile/fork/album_sorter/data/app_album_sorter_ops.dart';
+ import 'package:immich_mobile/fork/album_sorter/logic/album_sorter_logic.dart';
+ import 'package:immich_mobile/fork/album_sorter/logic/sorter_session.dart';
+ import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
++import 'package:immich_mobile/fork/album_sorter/widgets/zoomable_photo.dart';
++import 'package:immich_mobile/presentation/widgets/asset_viewer/video_viewer.widget.dart';
++import 'package:immich_mobile/providers/asset_viewer/video_player_provider.dart';
+ import 'package:immich_mobile/presentation/widgets/images/full_image.widget.dart';
+ import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
+ import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
+@@ -38,6 +41,8 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+   Widget? _carousel;
+   bool _wasDone = false;
+   bool _reorder = false;
++  int _columns = 3;
++  final ValueNotifier<bool> _zoomed = ValueNotifier(false);
+ 
+   final GlobalKey _gridKey = GlobalKey();
+   final ScrollController _gridScroll = ScrollController();
+@@ -59,6 +64,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+       // Work with the albums already in the app.
+     }
+     final prefs = await AlbumSorterStore(ref.read(driftProvider)).load();
++    _columns = prefs.gridColumns;
+     final startId = widget.config.startAssetId;
+     final start = startId == null ? 0 : max(0, ids.indexOf(startId));
+     final session = SorterSession(
+@@ -82,6 +88,14 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+     return session;
+   }
+ 
++  /// Cycles the grid between 3, 4 and 5 albums per row and remembers the choice.
++  void _cycleColumns() {
++    setState(() => _columns = _columns >= 5 ? 3 : _columns + 1);
++    final columns = _columns;
++    final store = AlbumSorterStore(ref.read(driftProvider));
++    unawaited(store.load().then((p) => store.save(p.copyWith(gridColumns: columns))).catchError((Object _) {}));
++  }
++
+   void _showError(String message) {
+     if (mounted) {
+       ref.read(toastServiceProvider).error(message); // returns FutureOr: nothing to await
+@@ -113,6 +127,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+   void dispose() {
+     _autoScroll?.cancel();
+     _gridScroll.dispose();
++    _zoomed.dispose();
+     _session?.removeListener(_onSession);
+     _session?.dispose();
+     _page?.dispose();
+@@ -182,6 +197,11 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+             TextButton(onPressed: () => setState(() => _reorder = false), child: const Text('Done'))
+           else ...[
+             IconButton(icon: const Icon(Icons.undo_rounded), tooltip: 'Undo', onPressed: s.canUndo ? s.undo : null),
++            IconButton(
++              icon: Icon(_columns == 3 ? Icons.grid_view_rounded : _columns == 4 ? Icons.apps_rounded : Icons.view_comfy_rounded),
++              tooltip: 'Albums per row: $_columns',
++              onPressed: _cycleColumns,
++            ),
+             IconButton(
+               icon: const Icon(Icons.swap_vert_rounded),
+               tooltip: 'Reorder albums',
+@@ -207,8 +227,11 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+     final page = _page!;
+     return Stack(
+       children: [
+-        PageView.builder(
++        ValueListenableBuilder<bool>(
++          valueListenable: _zoomed,
++          builder: (context, zoomed, _) => PageView.builder(
+           controller: page,
++          physics: zoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+           itemCount: session.total,
+           onPageChanged: session.goTo,
+           itemBuilder: (context, i) => AnimatedBuilder(
+@@ -222,10 +245,11 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+             },
+             child: Padding(
+               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+-              child: _SorterPhoto(assetId: session.ids[i], session: session),
++              child: _SorterPhoto(index: i, session: session, zoomed: _zoomed),
+             ),
+           ),
+         ),
++        ),
+         Positioned(
+           top: 16,
+           left: 0,
+@@ -259,22 +283,13 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+     final specials = _reorder
+         ? const <Widget>[]
+         : <Widget>[
+-            _ActionTile(icon: Icons.add_rounded, label: 'New album', onTap: () => _newAlbum(s)),
+-            _ActionTile(
+-              icon: Icons.skip_next_rounded,
+-              label: 'Skip',
+-              onTap: multi
+-                  ? null
+-                  : () {
+-                      unawaited(HapticFeedback.selectionClick());
+-                      s.skip();
+-                    },
+-            ),
++            _ActionTile(icon: Icons.add_rounded, label: 'New album', compact: _columns, onTap: () => _newAlbum(s)),
+             if (s.trashEnabled)
+               _ActionTile(
+                 icon: Icons.delete_outline_rounded,
+                 label: 'Trash',
+                 color: scheme.error,
++                compact: _columns,
+                 onTap: multi
+                     ? null
+                     : () {
+@@ -282,17 +297,28 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+                         s.trash();
+                       },
+               ),
++            _ActionTile(
++              icon: Icons.skip_next_rounded,
++              label: 'Skip',
++              compact: _columns,
++              onTap: multi
++                  ? null
++                  : () {
++                      unawaited(HapticFeedback.selectionClick());
++                      s.skip();
++                    },
++            ),
+           ];
+ 
+     return GridView.builder(
+       key: _gridKey,
+       controller: _gridScroll,
+       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+-        crossAxisCount: 3,
+-        mainAxisSpacing: 8,
+-        crossAxisSpacing: 8,
+-        childAspectRatio: 1.15,
++      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
++        crossAxisCount: _columns,
++        mainAxisSpacing: _columns == 3 ? 8 : 6,
++        crossAxisSpacing: _columns == 3 ? 8 : 6,
++        childAspectRatio: _columns == 3 ? 1.15 : 1,
+       ),
+       itemCount: specials.length + albums.length,
+       itemBuilder: (context, i) {
+@@ -304,6 +330,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+         final tile = _AlbumTile(
+           key: ValueKey(album.id),
+           album: album,
++          compact: _columns,
+           selected: selected.contains(album.id),
+           onTap: _reorder
+               ? null
+@@ -389,58 +416,162 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> {
+ 
+ // ---------------------------------------------------------------------- carousel pieces
+ 
+-/// One photo in the carousel, with small pictures of the albums it is already in in its top-right corner.
+-class _SorterPhoto extends ConsumerWidget {
+-  final String assetId;
++/// One photo in the carousel: pinch or double-tap to zoom, tap the play button on videos to play them in place, with
++/// small pictures of the albums it is already in in the top-right corner and a red bin when it is marked for trashing.
++class _SorterPhoto extends ConsumerStatefulWidget {
++  final int index;
+   final SorterSession session;
++  final ValueNotifier<bool> zoomed;
+ 
+-  const _SorterPhoto({required this.assetId, required this.session});
++  const _SorterPhoto({required this.index, required this.session, required this.zoomed});
+ 
+   @override
+-  Widget build(BuildContext context, WidgetRef ref) {
++  ConsumerState<_SorterPhoto> createState() => _SorterPhotoState();
++}
++
++class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
++  bool _playing = false;
++
++  String get _assetId => widget.session.ids[widget.index];
++
++  @override
++  Widget build(BuildContext context) {
++    final assetId = _assetId;
++    final session = widget.session;
+     final asset = ref.watch(sorterAssetProvider(assetId)).valueOrNull;
+     final scheme = Theme.of(context).colorScheme;
+ 
+-    return LayoutBuilder(
+-      builder: (context, constraints) {
+-        final size = Size(constraints.maxWidth, constraints.maxHeight);
+-        return ClipRRect(
+-          borderRadius: BorderRadius.circular(20),
+-          child: Stack(
+-            fit: StackFit.expand,
+-            children: [
+-              ColoredBox(color: scheme.surfaceContainerHighest),
+-              if (asset != null) Center(child: FullImage(asset, size: size, fit: BoxFit.contain)),
+-              if (asset != null && asset.type == AssetType.video)
+-                const Center(child: Icon(Icons.play_circle_outline_rounded, size: 56, color: Colors.white70)),
+-              Positioned(
+-                top: 10,
+-                right: 10,
+-                child: ListenableBuilder(listenable: session, builder: (context, _) => _AlbumBadges(session: session, assetId: assetId)),
+-              ),
+-              if (asset != null)
+-                Positioned(
+-                  left: 12,
+-                  bottom: 10,
+-                  child: DecoratedBox(
+-                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+-                    child: Padding(
+-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+-                      child: Text(
+-                        DateFormat.yMMMd().format(asset.createdAt.toLocal()),
+-                        style: const TextStyle(color: Colors.white, fontSize: 12),
++    return ListenableBuilder(
++      listenable: session,
++      builder: (context, _) {
++        final active = session.index == widget.index;
++        final trashed = session.isTrashed(assetId);
++        if (!active && _playing) {
++          _playing = false; // swiped away: the player is removed, which stops it
++        }
++        final isVideo = asset != null && asset.type == AssetType.video;
++        return LayoutBuilder(
++          builder: (context, constraints) {
++            final size = Size(constraints.maxWidth, constraints.maxHeight);
++            final image = asset == null ? const SizedBox.shrink() : Center(child: FullImage(asset, size: size, fit: BoxFit.contain));
++            return ClipRRect(
++              borderRadius: BorderRadius.circular(20),
++              child: Stack(
++                fit: StackFit.expand,
++                children: [
++                  ColoredBox(color: scheme.surfaceContainerHighest),
++                  if (asset != null && _playing)
++                    _InlineVideo(asset: asset, image: image, isCurrent: active)
++                  else if (asset != null)
++                    ZoomablePhoto(
++                      active: active,
++                      onZoomChanged: (z) {
++                        if (active || !z) {
++                          widget.zoomed.value = z;
++                        }
++                      },
++                      child: image,
++                    ),
++                  if (isVideo && !_playing)
++                    Center(
++                      child: IconButton.filled(
++                        iconSize: 40,
++                        style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
++                        icon: const Icon(Icons.play_arrow_rounded),
++                        tooltip: 'Play video',
++                        onPressed: () => setState(() => _playing = true),
+                       ),
+                     ),
+-                  ),
+-                ),
+-            ],
+-          ),
++                  if (isVideo && _playing)
++                    Positioned(
++                      left: 8,
++                      top: 8,
++                      child: IconButton(
++                        style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
++                        icon: const Icon(Icons.close_rounded),
++                        tooltip: 'Stop video',
++                        onPressed: () => setState(() => _playing = false),
++                      ),
++                    ),
++                  if (trashed) IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: 0.5))),
++                  Positioned(top: 10, right: 10, child: _AlbumBadges(session: session, assetId: assetId)),
++                  if (trashed)
++                    Center(
++                      child: Tooltip(
++                        message: 'Tap to take it out of the trash',
++                        child: Material(
++                          color: Colors.red,
++                          shape: const CircleBorder(),
++                          elevation: 6,
++                          child: InkWell(
++                            customBorder: const CircleBorder(),
++                            onTap: () {
++                              unawaited(HapticFeedback.mediumImpact());
++                              session.untrash(assetId);
++                            },
++                            child: const Padding(
++                              padding: EdgeInsets.all(22),
++                              child: Icon(Icons.delete_rounded, size: 52, color: Colors.white),
++                            ),
++                          ),
++                        ),
++                      ),
++                    ),
++                  if (asset != null)
++                    Positioned(
++                      left: 12,
++                      bottom: 10,
++                      child: IgnorePointer(
++                        child: DecoratedBox(
++                          decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
++                          child: Padding(
++                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
++                            child: Text(
++                              DateFormat.yMMMd().format(asset.createdAt.toLocal()),
++                              style: const TextStyle(color: Colors.white, fontSize: 12),
++                            ),
++                          ),
++                        ),
++                      ),
++                    ),
++                ],
++              ),
++            );
++          },
+         );
+       },
+     );
+   }
+ }
+ 
++/// The upstream video player, with a tap to pause/resume and a play button while paused.
++class _InlineVideo extends ConsumerWidget {
++  final BaseAsset asset;
++  final Widget image;
++  final bool isCurrent;
++
++  const _InlineVideo({required this.asset, required this.image, required this.isCurrent});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final status = ref.watch(videoPlayerProvider(asset.id).select((v) => v.status));
++    final notifier = ref.read(videoPlayerProvider(asset.id).notifier);
++    final playing = status == VideoPlaybackStatus.playing || status == VideoPlaybackStatus.buffering;
++    return GestureDetector(
++      behavior: HitTestBehavior.opaque,
++      onTap: () => unawaited(playing ? notifier.pause() : notifier.play()),
++      child: Stack(
++        fit: StackFit.expand,
++        children: [
++          NativeVideoViewer(asset: asset, image: image, isCurrent: isCurrent, loopOverride: false),
++          if (!playing)
++            const Center(child: Icon(Icons.play_circle_fill_rounded, size: 64, color: Colors.white70)),
++        ],
++      ),
++    );
++  }
++}
++
+ class _AlbumBadges extends StatelessWidget {
+   final SorterSession session;
+   final String assetId;
+@@ -558,8 +689,16 @@ class _AlbumTile extends StatelessWidget {
+   final bool selected;
+   final VoidCallback? onTap;
+   final VoidCallback? onLongPress;
++  final int compact;
+ 
+-  const _AlbumTile({super.key, required this.album, required this.selected, this.onTap, this.onLongPress});
++  const _AlbumTile({
++    super.key,
++    required this.album,
++    required this.selected,
++    this.compact = 3,
++    this.onTap,
++    this.onLongPress,
++  });
+ 
+   @override
+   Widget build(BuildContext context) {
+@@ -592,7 +731,7 @@ class _AlbumTile extends StatelessWidget {
+                 album.name,
+                 maxLines: 1,
+                 overflow: TextOverflow.ellipsis,
+-                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
++                style: TextStyle(color: Colors.white, fontSize: compact == 3 ? 12 : compact == 4 ? 10.5 : 9.5, fontWeight: FontWeight.w600),
+               ),
+             ),
+             if (selected) ...[
+@@ -601,9 +740,9 @@ class _AlbumTile extends StatelessWidget {
+                 top: 5,
+                 right: 5,
+                 child: CircleAvatar(
+-                  radius: 11,
++                  radius: compact == 3 ? 11 : 9,
+                   backgroundColor: scheme.primary,
+-                  child: Icon(Icons.check_rounded, size: 15, color: scheme.onPrimary),
++                  child: Icon(Icons.check_rounded, size: compact == 3 ? 15 : 12, color: scheme.onPrimary),
+                 ),
+               ),
+             ],
+@@ -619,8 +758,9 @@ class _ActionTile extends StatelessWidget {
+   final String label;
+   final Color? color;
+   final VoidCallback? onTap;
++  final int compact;
+ 
+-  const _ActionTile({required this.icon, required this.label, this.color, this.onTap});
++  const _ActionTile({required this.icon, required this.label, this.color, this.compact = 3, this.onTap});
+ 
+   @override
+   Widget build(BuildContext context) {
+@@ -635,9 +775,9 @@ class _ActionTile extends StatelessWidget {
+         child: Column(
+           mainAxisAlignment: MainAxisAlignment.center,
+           children: [
+-            Icon(icon, size: 30, color: tint),
++            Icon(icon, size: compact == 3 ? 30 : compact == 4 ? 26 : 22, color: tint),
+             const SizedBox(height: 4),
+-            Text(label, style: TextStyle(color: tint, fontWeight: FontWeight.w600, fontSize: 12)),
++            Text(label, style: TextStyle(color: tint, fontWeight: FontWeight.w600, fontSize: compact == 3 ? 12 : compact == 4 ? 10.5 : 9.5)),
+           ],
+         ),
+       ),
+diff --git a/mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart b/mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart
+new file mode 100644
+index 0000000..e08e23a
+--- /dev/null
++++ b/mobile/lib/fork/album_sorter/widgets/zoomable_photo.dart
+@@ -0,0 +1,96 @@
++import 'package:flutter/material.dart';
++
++/// Wraps a carousel photo so it can be pinched to zoom and double-tapped. Reports whether it is zoomed in, so the
++/// carousel can stop swiping between photos while the user pans around inside this one.
++class ZoomablePhoto extends StatefulWidget {
++  final Widget child;
++  final ValueChanged<bool> onZoomChanged;
++
++  /// Zoom resets when this turns false (the photo is no longer the current one).
++  final bool active;
++
++  const ZoomablePhoto({super.key, required this.child, required this.onZoomChanged, required this.active});
++
++  @override
++  State<ZoomablePhoto> createState() => _ZoomablePhotoState();
++}
++
++class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProviderStateMixin {
++  static const double _maxScale = 5;
++
++  final TransformationController _controller = TransformationController();
++  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
++  Animation<Matrix4>? _tween;
++  Offset _lastTap = Offset.zero;
++  bool _zoomed = false;
++
++  @override
++  void initState() {
++    super.initState();
++    _controller.addListener(_check);
++    _anim.addListener(() {
++      final t = _tween;
++      if (t != null) {
++        _controller.value = t.value;
++      }
++    });
++  }
++
++  void _check() {
++    final zoomed = _controller.value.getMaxScaleOnAxis() > 1.02;
++    if (zoomed != _zoomed) {
++      _zoomed = zoomed;
++      widget.onZoomChanged(zoomed);
++    }
++  }
++
++  @override
++  void didUpdateWidget(ZoomablePhoto old) {
++    super.didUpdateWidget(old);
++    if (old.active && !widget.active && _zoomed) {
++      _controller.value = Matrix4.identity();
++    }
++  }
++
++  void _animateTo(Matrix4 target) {
++    _tween = Matrix4Tween(begin: _controller.value, end: target).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOut));
++    _anim.forward(from: 0);
++  }
++
++  void _doubleTap() {
++    if (_zoomed) {
++      _animateTo(Matrix4.identity());
++    } else {
++      const scale = 2.5;
++      final p = _lastTap;
++      _animateTo(
++        Matrix4.identity()
++          ..translateByDouble(-p.dx * (scale - 1), -p.dy * (scale - 1), 0, 1)
++          ..scaleByDouble(scale, scale, 1, 1),
++      );
++    }
++  }
++
++  @override
++  void dispose() {
++    _anim.dispose();
++    _controller.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return GestureDetector(
++      behavior: HitTestBehavior.opaque,
++      onDoubleTapDown: (d) => _lastTap = d.localPosition,
++      onDoubleTap: _doubleTap,
++      child: InteractiveViewer(
++        transformationController: _controller,
++        minScale: 1,
++        maxScale: _maxScale,
++        clipBehavior: Clip.hardEdge,
++        child: SizedBox.expand(child: widget.child),
++      ),
++    );
++  }
++}
+diff --git a/mobile/test/fork/album_sorter/sorter_session_test.dart b/mobile/test/fork/album_sorter/sorter_session_test.dart
+index 1f0c861..3d1885f 100644
+--- a/mobile/test/fork/album_sorter/sorter_session_test.dart
++++ b/mobile/test/fork/album_sorter/sorter_session_test.dart
+@@ -232,4 +232,31 @@ void main() {
+     final s = await session(start: 2);
+     expect(s.currentId, 'p3');
+   });
++
++  test('a trashed photo is marked, album taps are refused on it, and untrash restores it', () async {
++    final s = await session();
++    s.trash();
++    await settle();
++    expect(s.isTrashed('p1'), isTrue);
++    s.goTo(0);
++    await s.tapAlbum('cats');
++    await settle();
++    expect(ops.calls, ['trash p1']);
++    s.untrash('p1');
++    await settle();
++    expect(s.isTrashed('p1'), isFalse);
++    expect(s.canUndo, isFalse);
++    expect(ops.calls, ['trash p1', 'restore p1']);
++    await s.tapAlbum('cats');
++    await settle();
++    expect(ops.calls.last, 'add cats p1');
++  });
++
++  test('undo clears the trashed mark', () async {
++    final s = await session();
++    s.trash();
++    s.undo();
++    await settle();
++    expect(s.isTrashed('p1'), isFalse);
++  });
+ }
+-- 
+2.43.0
+
