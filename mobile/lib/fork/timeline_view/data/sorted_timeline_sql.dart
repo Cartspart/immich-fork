@@ -41,15 +41,14 @@ class SortedTimelineSql {
   static String _remoteTimestamp(TimelineSortField sort) => switch (sort) {
     TimelineSortField.modified => 'rae.updated_at',
     TimelineSortField.added => 'COALESCE(rae.uploaded_at, rae.created_at)',
-    TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
-    TimelineSortField.taken => throw ArgumentError('Date taken is handled by _remoteDay/_remoteOrder'),
+    // Size and date taken are handled by _remoteDay/_remoteOrder; the ascending variants are normalised by `.field`.
+    _ => throw ArgumentError('Not a plain date sort: $sort'),
   };
 
   static String _localTimestamp(TimelineSortField sort) => switch (sort) {
     TimelineSortField.modified => 'lae.updated_at',
     TimelineSortField.added => 'lae.created_at',
-    TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
-    TimelineSortField.taken => throw ArgumentError('Date taken is handled by _localDay/_localOrder'),
+    _ => throw ArgumentError('Not a plain date sort: $sort'),
   };
 
   static bool _isSize(TimelineSortField sort) => sort == TimelineSortField.size;
