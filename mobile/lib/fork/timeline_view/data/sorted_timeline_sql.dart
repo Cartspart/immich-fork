@@ -104,6 +104,12 @@ class SortedTimelineSql {
   /// Phone-only photos (waiting to upload or excluded from backup; the two are not told apart).
   static String _localState(TimelineFilter filter) => filter.deviceOnly ? '1' : '0';
 
+  // Local calendar day as YYYY-MM-DD. The COALESCE keeps a malformed timestamp from producing a NULL bucket.
+  static String _day(String timestamp) => "COALESCE(date($timestamp, 'localtime'), '1970-01-01')";
+
+  // julianday() makes ordering independent of how drift happened to format the stored text timestamp.
+  static String _order(String timestamp) => 'julianday($timestamp)';
+
   static String _inList(List<String> ids, List<Variable> variables) {
     variables.addAll(ids.map(Variable.withString));
     return '(${List.filled(ids.length, '?').join(', ')})';
