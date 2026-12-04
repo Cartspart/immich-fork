@@ -1,0 +1,25 @@
+From e69a8ad591778b13598f974a2de670ee1d970400 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Fri, 4 Dec 2026 00:50:55 +0000
+Subject: [PATCH] fork(photo-state): import ToastOption
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/fork/photo_state/data/photo_state_service.dart | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/mobile/lib/fork/photo_state/data/photo_state_service.dart b/mobile/lib/fork/photo_state/data/photo_state_service.dart
+index d964890..392695f 100644
+--- a/mobile/lib/fork/photo_state/data/photo_state_service.dart
++++ b/mobile/lib/fork/photo_state/data/photo_state_service.dart
+@@ -13,6 +13,7 @@ import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
+ import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
+ import 'package:immich_mobile/providers/infrastructure/toast.provider.dart';
+ import 'package:immich_mobile/providers/user.provider.dart';
++import 'package:immich_mobile/services/toast.service.dart';
+ import 'package:logging/logging.dart';
+ 
+ final photoStateServiceProvider = Provider((ref) => PhotoStateService(ref));
+-- 
+2.43.0
+
