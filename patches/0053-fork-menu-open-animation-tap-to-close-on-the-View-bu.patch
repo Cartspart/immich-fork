@@ -1,0 +1,196 @@
+From 9c037c2076b7c5972d3c8e670d50a2744f43180c Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Fri, 4 Dec 2026 10:04:25 +0000
+Subject: [PATCH] fork: menu open animation + tap-to-close on the View button;
+ faster CI
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .github/workflows/fork-android-build.yml      | 32 ++++++++++---
+ mobile/lib/fork/FORK_CHANGES.md               |  7 +++
+ .../widgets/timeline_view_buttons.dart        | 48 +++++++++++++++++--
+ 3 files changed, 77 insertions(+), 10 deletions(-)
+
+diff --git a/.github/workflows/fork-android-build.yml b/.github/workflows/fork-android-build.yml
+index d243e51..b250c8a 100644
+--- a/.github/workflows/fork-android-build.yml
++++ b/.github/workflows/fork-android-build.yml
+@@ -13,6 +13,10 @@ on:
+         default: false
+   push:
+     branches: ['fork/**']
++    # Docs and patch files do not change the app: no build (and no release) for a push that only touches them.
++    paths-ignore:
++      - '**/*.md'
++      - 'patches/**'
+ 
+ concurrency:
+   group: fork-android-build-${{ github.ref }}
+@@ -29,14 +33,14 @@ jobs:
+     steps:
+       # The runner's disk is nearly full out of the box; the Android NDK, Rust and Flutter need several GB.
+       # Remove big toolchains this build never uses (NOT the Android SDK at /usr/local/lib/android).
++      # Deleted in the background (the runner starts with ~14 GB free, plenty for checkout and the toolchain download
++      # while this finishes), which saves the ~45 s the deletion takes.
+       - name: Free up disk space
+         run: |
+           df -h /
+-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/graalvm \
++          nohup sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/graalvm \
+             /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
+-            /usr/local/julia* /usr/share/miniconda /opt/az /usr/local/aws-cli
+-          sudo docker image prune --all --force || true
+-          df -h /
++            /usr/local/julia* /usr/share/miniconda /opt/az /usr/local/aws-cli >/dev/null 2>&1 &
+ 
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (same pin as upstream workflows)
+         with:
+@@ -97,17 +101,33 @@ jobs:
+           path: |
+             ~/.cargo/registry
+             ~/.cargo/git
+-            target
+-            mobile/target
++            native/target
++            !native/target/**/incremental
+           key: fork-rust-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+           restore-keys: fork-rust-${{ runner.os }}-
+ 
++      # The NDK, CMake and platform that Gradle otherwise downloads and unpacks on every build (~1.5 min).
++      - name: Cache Android SDK parts
++        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] APK is for personal use
++        with:
++          path: |
++            /usr/local/lib/android/sdk/ndk
++            /usr/local/lib/android/sdk/cmake
++            /usr/local/lib/android/sdk/platforms/android-33
++          key: fork-android-sdk-${{ runner.os }}-${{ hashFiles('mobile/android/**/*.gradle*', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
++
+       - name: Install dependencies
+         run: mise //mobile:install:ci
+ 
+       - name: Perform codegen
+         run: mise //mobile:codegen
+ 
++      # Fail fast: type and name errors are found here, about 10 minutes before the APK build would hit them.
++      # Only real errors stop the run (infos and warnings are ignored).
++      - name: Check for compile errors
++        working-directory: ./mobile
++        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib
++
+       # The next two steps report problems but do not stop the APK from being built, so one failure
+       # doesn't hide the others. Check the step list / logs after the run.
+       - name: Analyze fork code
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index d97a53e..be05376 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -380,6 +380,13 @@ losing it means every installed copy must be uninstalled (wiping app data) befor
+ installed. Without the secrets each run is signed with a different throwaway key and cannot update the previous build.
+ Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.
+ 
++**Build speed (about 21 min before, measured per step):** the release build itself is ~10 min and codegen ~4 min (the free
++private-repo runner has only 2 CPU cores). The workflow therefore: caches the Rust build in `native/target` (it used to cache
++a directory that does not exist, so codegen recompiled every crate each time), caches the Android NDK/CMake/platform
++(downloaded every build before), deletes the unused runner toolchains in the background, runs `flutter analyze` for errors right
++after codegen so a compile error stops the run ~10 min earlier, and skips builds for pushes that only touch `*.md` or
++`patches/`. Not done (riskier or needs a public repo): caching build_runner's output, a 4-core runner.
++
+ **Speed / delivery (workflow):** builds arm64 only, caches Gradle/pub/Rust, and skips analyze + tests on pushes (tick
+ `run_checks` when starting the workflow by hand to run them). Every push to a `fork/**` branch publishes the APK as a
+ pre-release (tag `v<upstream version>-fork.<run>`, e.g. `v3.4.2-fork.7`) on the repo's Releases page. The same string is the app's version name and the version code is upstream's plus the run number, so each build installs as an update and Obtainium can compare versions, so it can be downloaded straight on the phone.
+diff --git a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+index b3c15d5..3c34fcd 100644
+--- a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
++++ b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+@@ -84,6 +84,10 @@ class TimelineViewButtons extends ConsumerStatefulWidget {
+ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+   final GlobalKey _buttonKey = GlobalKey();
+ 
++  // A touch that lands on this button while the menu is open closes the menu (see _showViewMenu); the tap that follows
++  // must not open it again.
++  DateTime _ignoreOpenUntil = DateTime.fromMillisecondsSinceEpoch(0);
++
+   TimelineViewSurface get surface => widget.surface;
+ 
+   @override
+@@ -158,7 +162,17 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+       key: _buttonKey,
+       tooltip: 'View options',
+       icon: Icon(Icons.tune_rounded, color: iconColor, shadows: iconShadows),
+-      onPressed: () => _showViewMenu(context, _buttonKey, entries),
++      onPressed: () {
++        if (DateTime.now().isBefore(_ignoreOpenUntil)) {
++          return;
++        }
++        _showViewMenu(
++          context,
++          _buttonKey,
++          entries,
++          onTouchOnAnchor: () => _ignoreOpenUntil = DateTime.now().add(const Duration(milliseconds: 600)),
++        );
++      },
+     );
+   }
+ }
+@@ -174,7 +188,12 @@ class _MenuEntry {
+ /// A small menu under [anchorKey] that closes the moment a finger touches anywhere else (not when it is lifted, as a
+ /// normal popup does), while that touch still goes through to what is underneath, so starting to scroll the photos
+ /// dismisses it and scrolls at once.
+-void _showViewMenu(BuildContext context, GlobalKey anchorKey, List<_MenuEntry> entries) {
++void _showViewMenu(
++  BuildContext context,
++  GlobalKey anchorKey,
++  List<_MenuEntry> entries, {
++  required VoidCallback onTouchOnAnchor,
++}) {
+   final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+   final overlay = Overlay.of(context, rootOverlay: true);
+   final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+@@ -197,13 +216,33 @@ void _showViewMenu(BuildContext context, GlobalKey anchorKey, List<_MenuEntry> e
+     builder: (_) => Stack(
+       children: [
+         // Translucent: it sees the touch, then lets it carry on to the screen below.
+-        Positioned.fill(child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => close())),
++        Positioned.fill(
++          child: Listener(
++            behavior: HitTestBehavior.translucent,
++            onPointerDown: (event) {
++              // Touching the View button itself closes the menu and nothing more (no re-open on release).
++              if (anchor.contains(overlayBox.globalToLocal(event.position))) {
++                onTouchOnAnchor();
++              }
++              close();
++            },
++          ),
++        ),
+         Positioned(
+           top: anchor.bottom,
+           right: max(8.0, overlayBox.size.width - anchor.right),
+           child: Listener(
+             behavior: HitTestBehavior.opaque,
+-            child: Material(
++            // Fades and grows from the button's corner, like a normal popup menu.
++            child: TweenAnimationBuilder<double>(
++              tween: Tween(begin: 0, end: 1),
++              duration: const Duration(milliseconds: 160),
++              curve: Curves.easeOutCubic,
++              builder: (context, t, child) => Opacity(
++                opacity: t,
++                child: Transform.scale(scale: 0.85 + 0.15 * t, alignment: Alignment.topRight, child: child),
++              ),
++              child: Material(
+               elevation: 4,
+               color: theme.colorScheme.surfaceContainer,
+               borderRadius: BorderRadius.circular(12),
+@@ -234,6 +273,7 @@ void _showViewMenu(BuildContext context, GlobalKey anchorKey, List<_MenuEntry> e
+                 ),
+               ),
+             ),
++            ),
+           ),
+         ),
+       ],
+-- 
+2.43.0
+
