@@ -13,6 +13,7 @@ import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/toast.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
+import 'package:immich_mobile/services/toast.service.dart';
 import 'package:logging/logging.dart';
 
 final photoStateServiceProvider = Provider((ref) => PhotoStateService(ref));
