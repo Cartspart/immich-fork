@@ -15,6 +15,11 @@ import 'package:openapi/api.dart' show AlbumResponseDto;
 
 final backupExclusionServiceProvider = Provider((ref) => BackupExclusionService(ref));
 
+/// The checksums on the list, for badges in the UI. Refreshed whenever the list changes.
+final forkExcludedChecksumsProvider = FutureProvider<Set<String>>(
+  (ref) async => (await ref.read(backupExclusionServiceProvider).load()).checksums,
+);
+
 /// Owns the "do not back up" list.
 ///
 /// The list is kept locally (and read by the backup queries straight from the local database, so deciding what to
@@ -89,6 +94,7 @@ class BackupExclusionService {
     final state = await _store.load();
     final merged = mergeEntries(state.entries, entries.toList());
     await _store.save(state.copyWith(entries: merged, dirty: true));
+    _ref.invalidate(forkExcludedChecksumsProvider);
     _scheduleMirror();
   }
 
@@ -102,6 +108,7 @@ class BackupExclusionService {
       return;
     }
     await _store.save(state.copyWith(entries: withoutChecksums(state.entries, checksums), dirty: true));
+    _ref.invalidate(forkExcludedChecksumsProvider);
     _scheduleMirror();
   }
 

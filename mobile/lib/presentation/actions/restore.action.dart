@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart'; // FORK(photo-state)
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
@@ -38,6 +40,7 @@ class RestoreAction extends AssetActionBuilder {
 
     try {
       await assetService.restoreTrash(assetIds);
+      unawaited(ref.read(photoStateServiceProvider).reconcile()); // FORK(photo-state): restored photos leave the exclusion list
       toastService.success(message, toast: .new(onUndo: () => assetService.trash(assetIds)));
       clearSelection();
     } catch (error, stack) {

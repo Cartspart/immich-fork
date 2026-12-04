@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
+import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(photo-state)
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
@@ -63,6 +64,12 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
 
     final bool storageIndicator =
         ref.watch(appConfigProvider.select((s) => s.timeline.storageIndicator)) && widget.showStorageIndicator;
+
+    // FORK(photo-state): is this phone photo on the "do not back up" list?
+    final forkChecksum = asset?.checksum;
+    final bool forkExcluded =
+        forkChecksum != null &&
+        ref.watch(forkExcludedChecksumsProvider.select((v) => v.valueOrNull?.contains(forkChecksum) ?? false));
 
     if (!isCurrentAsset) {
       _hideIndicators = false;
@@ -160,11 +167,12 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
                     opacity: _hideIndicators ? 0.0 : 1.0,
                     duration: Durations.short4,
                     child: switch (asset.storage) {
-                      AssetState.local => const Align(
+                      AssetState.local => Align(
                         alignment: Alignment.bottomRight,
                         child: Padding(
-                          padding: EdgeInsets.only(right: 10.0, bottom: 6.0),
-                          child: _TileOverlayIcon(Icons.cloud_off_outlined),
+                          padding: const EdgeInsets.only(right: 10.0, bottom: 6.0),
+                          // FORK(photo-state): excluded photos get their own badge; the crossed cloud keeps meaning "waiting to upload"
+                          child: _TileOverlayIcon(forkExcluded ? Icons.block : Icons.cloud_off_outlined),
                         ),
                       ),
                       AssetState.remote => const Align(

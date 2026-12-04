@@ -6,6 +6,7 @@ import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_servi
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
 import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
+import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/action.provider.dart';
@@ -43,13 +44,17 @@ Future<bool> showEmptyTrashWithExclusion(BuildContext context, WidgetRef ref) as
     return true; // cancelled
   }
 
-  // The exclusion is saved first, so a purge can never be followed by a re-upload.
+  // The exclusion is saved first, so a purge can never be followed by a re-upload. Photos the user chose not to exclude
+  // are taken off the trash watch so the purge does not exclude them anyway.
   if (exclude) {
     await service.add([
       for (final p in photos) ExclusionEntry(checksum: p.checksum, addedAt: DateTime.now(), album: p.album),
     ]);
   }
-  final result = await ref.read(actionProvider.notifier).emptyTrash(user.id);
+  final result = await ref.read(photoStateServiceProvider).purging(
+    exclude ? <String>{} : {for (final p in photos) p.checksum},
+    () => ref.read(actionProvider.notifier).emptyTrash(user.id),
+  );
   if (context.mounted) {
     ImmichToast.show(
       context: context,

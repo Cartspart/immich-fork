@@ -11,7 +11,7 @@ import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/network_capability_extensions.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
-import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
+import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart'; // FORK(backup-exclusions)
 import 'package:immich_mobile/fork/remember_uploads/share_upload_matcher.dart'; // FORK(remember-uploads)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/backup.repository.dart';
@@ -49,7 +49,7 @@ final foregroundUploadServiceProvider = Provider((ref) {
     ref.watch(assetMediaRepositoryProvider),
     ref.watch(assetServiceProvider),
     forkShareMatcher: ShareUploadMatcher(ref.watch(driftProvider), ref.watch(nativeSyncApiProvider)), // FORK(remember-uploads)
-    forkOnUploaded: (checksum) => ref.read(backupExclusionServiceProvider).remove({checksum}), // FORK(backup-exclusions)
+    forkOnUploaded: (checksum) => ref.read(photoStateServiceProvider).onUploaded(checksum), // FORK(backup-exclusions, photo-state)
   );
 });
 

@@ -286,12 +286,13 @@ Code: `mobile/lib/fork/smart_delete/smart_delete_action.dart`. Replaces the beha
 - **Server only:** trashes on the server (with undo), as before.
 - **Device only:** asks for Android's device-trash prompt (upstream's cleanup); the photo is also removed from the exclusion list.
 - **On both:** a tap uses the remembered choice (default: both, which is what upstream does). A long press opens a sheet with
-  *server and device* / *server only* (keeps the phone copy; if its album is backed up it is added to the exclusion list first,
-  and rolled back if the server call fails) / *device only* (keeps the server copy). The last choice is remembered in
+  *server and device* / *server only* (keeps the phone copy; the photo waits in the server trash and does **not** touch the
+  exclusion list) / *device only* (keeps the server copy). The last choice is remembered in
   `settings` (`fork.smart_delete.dual_mode`). In a mixed selection the choice applies to the photos on both; the others follow
   their own rule. The phone prompt comes first, so declining it cancels everything (as upstream).
 - Anything that upstream deletes permanently (already in the trash or the locked folder, or a server without trash) is untouched.
 - Manual uploads also remove the photo from the exclusion list (`ForegroundUploadService._handleUploadSuccess`).
+- The decision of what a delete touches is `planDelete` in `fork/photo_state/logic/photo_state_logic.dart` (unit tested).
 
 | File | Hook |
 |---|---|
@@ -300,6 +301,37 @@ Code: `mobile/lib/fork/smart_delete/smart_delete_action.dart`. Replaces the beha
 | `presentation/actions/action.widget.dart`, `presentation/widgets/asset_viewer/bottom_bar.widget.dart` | pass `iconWidget` on |
 | `packages/ui/lib/src/components/column_button.dart` | optional `iconWidget` |
 | `services/foreground_upload.service.dart` | `forkOnUploaded` callback after a successful upload |
+
+## Photo state model (keeps trash, exclusions, uploads and the phone consistent)
+
+Code: `mobile/lib/fork/photo_state/` (pure rules in `logic/`, SQL in `data/photo_state_sql.dart`, service in
+`data/photo_state_service.dart`, tests in `test/fork/photo_state/`). A photo's state is **derived** from three facts, matched
+by checksum: on the phone? server: none / in trash / live? on the exclusion list? (`derivePhotoState`). Nothing else is stored,
+except a small local-only "trash watch" (`settings` key `fork.photo_state.watch`, never sent to the server).
+
+Rules:
+- The exclusion list holds only photos that are on the phone and deliberately **not** on the server.
+- Deleting (trash button) never adds to the list. A photo deleted from the server waits in the server trash (upstream's
+  backup check already treats a trashed server copy as "on the server", so it is not re-uploaded).
+- **Emptying the trash in the app:** the dialog excludes the photos that are still on the phone in a backed-up album
+  (toggle, default on). Declined photos are taken off the watch so the purge does not exclude them anyway.
+- **Trash watch:** while a photo is in the server trash and still on the phone in a backed-up album it is watched. If it
+  later has no server record at all but is still on the phone (purged from the web, another device, or the automatic purge)
+  it is excluded automatically, a local notification is posted, and a toast is shown the next time the app is open.
+  If it comes back (restore/upload) or leaves the phone it is simply dropped. Nothing is concluded when no server photos
+  are synced yet, or when the signed-in user changed.
+- `PhotoStateService.reconcile()` also drops entries whose photo is live on the server (uploaded or restored) or gone from the
+  phone (only when the phone data can be trusted). It runs after every successful remote sync, after a restore, after an
+  in-app purge, and before a background backup (`foreground: false`: notification only).
+- **Photos tab badge:** a phone photo waiting to upload keeps the crossed cloud; an excluded one shows a "blocked" icon.
+
+| File | Hook |
+|---|---|
+| `providers/background_sync.provider.dart` | `onRemoteSyncComplete` calls `reconcile()` |
+| `presentation/actions/restore.action.dart` | `reconcile()` after a restore |
+| `services/foreground_upload.service.dart` | `forkOnUploaded` -> `PhotoStateService.onUploaded` |
+| `domain/services/background_worker.service.dart` | `reconcile(foreground: false)` before the background backup |
+| `presentation/widgets/images/thumbnail_tile.widget.dart` | excluded badge (`forkExcludedChecksumsProvider`) |
 
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).

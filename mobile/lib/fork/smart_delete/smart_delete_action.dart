@@ -7,9 +7,9 @@ import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
-import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
-import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
-import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
+import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
+import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
+import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
 import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
@@ -18,18 +18,6 @@ import 'package:immich_mobile/providers/infrastructure/toast.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/services/toast.service.dart';
 import 'package:immich_mobile/utils/error_handler.dart';
-
-/// What "delete" does to a photo that is both on the server and on this phone.
-enum DualDeleteMode {
-  /// Server trash and phone trash (what upstream does).
-  both,
-
-  /// Server trash only; the phone copy stays and, if its album is backed up, is excluded from backup.
-  serverOnly,
-
-  /// Phone only; the server copy stays.
-  deviceOnly,
-}
 
 /// Remembers the last choice for photos that are on both, as one row in the `settings` table.
 class SmartDeleteStore {
@@ -160,44 +148,32 @@ Future<void> _run(
 ) async {
   final assetService = ref.read(assetServiceProvider);
   final toast = ref.read(toastServiceProvider);
-  final exclusions = ref.read(backupExclusionServiceProvider);
+  final photoState = ref.read(photoStateServiceProvider);
 
-  final trashServer = [...selection.serverIds, if (mode != DualDeleteMode.deviceOnly) ...selection.both.map((b) => b.remoteId)];
-  final deleteLocal = [
-    ...selection.deviceOnly.map((d) => d.localId),
-    if (mode != DualDeleteMode.serverOnly) ...selection.both.map((b) => b.localId),
-  ];
-  final deletedChecksums = <String>{
-    for (final d in selection.deviceOnly)
-      if (d.checksum != null) d.checksum!,
-    if (mode != DualDeleteMode.serverOnly)
-      for (final b in selection.both)
-        if (b.checksum != null) b.checksum!,
-  };
+  final plan = planDelete(
+    DeleteSelection(
+      serverIds: selection.serverIds,
+      deviceOnly: selection.deviceOnly,
+      both: selection.both,
+    ),
+    mode,
+  );
+  final trashServer = plan.trashServerIds;
 
-  List<ExclusionEntry> added = const [];
   try {
     // 1. The phone copies first (like upstream): if you decline Android's prompt, nothing else happens.
     var deviceCount = 0;
-    if (deleteLocal.isNotEmpty) {
-      deviceCount = await cleanupLocal(context, ref, deleteLocal, isLocalOnly: selection.deviceOnly.isNotEmpty);
+    if (plan.deleteLocalIds.isNotEmpty) {
+      deviceCount = await cleanupLocal(context, ref, plan.deleteLocalIds, isLocalOnly: selection.deviceOnly.isNotEmpty);
       if (deviceCount <= 0) {
         return;
       }
-      // A photo that is gone from the phone has no business on the "do not back up" list.
-      await exclusions.remove(deletedChecksums);
+      // A photo that left the phone cannot stay on the "do not back up" list.
+      await photoState.onLeftPhone(plan.clearExclusionFor);
     }
 
-    // 2. Server only while the phone copy stays: keep it from coming back through backup.
-    if (mode == DualDeleteMode.serverOnly && selection.both.isNotEmpty) {
-      final info = await BackupExclusionSql(ref.read(driftProvider)).syncedInfo(selection.both.map((b) => b.localId));
-      added = [for (final i in info) ExclusionEntry(checksum: i.checksum, addedAt: DateTime.now(), album: i.album)];
-      if (added.isNotEmpty) {
-        await exclusions.add(added);
-      }
-    }
-
-    // 3. The server.
+    // 2. The server. Deleting never excludes a photo from backup: it waits in the trash, and only when it leaves the
+    //    trash while still on the phone does it get excluded (see PhotoStateService).
     if (trashServer.isNotEmpty) {
       await assetService.trash(trashServer);
     }
@@ -213,15 +189,15 @@ Future<void> _run(
     }
     toast.success(
       message,
-      toast: trashServer.isEmpty ? null : ToastOption(onUndo: () => assetService.restoreTrash(trashServer)),
+      toast: trashServer.isEmpty ? null : ToastOption(
+              onUndo: () async {
+                await assetService.restoreTrash(trashServer);
+                unawaited(photoState.reconcile());
+              },
+            ),
     );
     ref.read(clearSelectionProvider(source))();
   } catch (error, stack) {
-    if (added.isNotEmpty) {
-      try {
-        await exclusions.remove({for (final e in added) e.checksum});
-      } catch (_) {}
-    }
     handleError(error, stack: stack, description: "Failed to delete assets");
   }
 }
@@ -303,7 +279,7 @@ class _ModeSheetState extends State<_ModeSheet> {
             DualDeleteMode.serverOnly,
             Icons.cloud_off_outlined,
             'From server only',
-            'Keeps the phone copy and stops it from being backed up again',
+            'Keeps the phone copy; it waits in the server trash',
           ),
           option(DualDeleteMode.deviceOnly, Icons.phonelink_erase_outlined, 'From device only', 'Keeps the copy on the server'),
           const SizedBox(height: 8),

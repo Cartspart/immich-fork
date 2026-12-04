@@ -61,36 +61,6 @@ ORDER BY rae.name COLLATE NOCASE
     ];
   }
 
-  /// For the given phone photos: checksum and album name of those that sit in a backed-up album (and not in an excluded
-  /// one), i.e. the ones automatic backup would upload again if their server copy disappeared.
-  Future<List<({String checksum, String album})>> syncedInfo(Iterable<String> localIds) async {
-    final list = localIds.toList();
-    if (list.isEmpty) {
-      return [];
-    }
-    final rows = await _db
-        .customSelect(
-          '''
-SELECT lae.checksum AS checksum, MIN(la.name) AS album
-FROM local_asset_entity lae
-JOIN local_album_asset_entity laa ON laa.asset_id = lae.id
-JOIN local_album_entity la ON la.id = laa.album_id
-WHERE lae.id IN (SELECT value FROM json_each(?1))
-  AND lae.checksum IS NOT NULL
-  AND la.backup_selection = ?2
-  AND NOT EXISTS (
-    SELECT 1 FROM local_album_asset_entity x
-    JOIN local_album_entity xa ON xa.id = x.album_id
-    WHERE x.asset_id = lae.id AND xa.backup_selection = ?3
-  )
-GROUP BY lae.id
-''',
-          variables: [Variable.withString(jsonEncode(list)), Variable.withInt(0), Variable.withInt(2)],
-        )
-        .get();
-    return [for (final r in rows) (checksum: r.read<String>('checksum'), album: r.read<String>('album'))];
-  }
-
   /// Which of [checksums] exist on the phone.
   Future<Set<String>> presentChecksums(Iterable<String> checksums) async {
     final list = checksums.toList();

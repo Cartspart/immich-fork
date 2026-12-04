@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart'; // FORK(photo-state)
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/utils/background_sync.dart';
 import 'package:immich_mobile/providers/backup/backup.provider.dart';
@@ -17,6 +19,9 @@ final backgroundSyncProvider = Provider<BackgroundSyncManager>((ref) {
     },
     onRemoteSyncComplete: (isSuccess) {
       syncStatusNotifier.completeRemoteSync();
+      if (isSuccess == true) {
+        unawaited(ref.read(photoStateServiceProvider).reconcile()); // FORK(photo-state)
+      }
       // ignore: dispose-provided-instances
       final backupNotifier = ref.read(backupProvider.notifier);
       if (backupNotifier.mounted) {
