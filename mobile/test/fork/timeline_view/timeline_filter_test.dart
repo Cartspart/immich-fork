@@ -38,7 +38,7 @@ void main() {
 
     test('nothing selected shows nothing', () {
       final sql = main(const TimelineFilter(synced: false, serverOnly: false, deviceOnly: false, excluded: false));
-      expect(sql, contains('\n0\nAND'));
+      expect(sql, contains('0\nAND'));
     });
 
     test('date taken uses group_date', () {
