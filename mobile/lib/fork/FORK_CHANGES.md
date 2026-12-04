@@ -344,9 +344,16 @@ Rules:
 - **Device screens** (`local_timeline.page.dart` hook) now offer date taken and date modified, answered by
   `SortedTimelineSql.deviceBuckets/deviceAssetOrder` (ids only, cached, pages hydrated; server links looked up per page).
 - **One "View" button** (tune icon) replaces the separate group / sort / filter buttons on every screen that had them. It opens a
-  short menu (Group, Sort, Filter; only the entries the screen had before). Group and Sort then show the same checked lists
-  as before just under the button; Filter opens the check-box sheet (funnel icon). One standard-size icon keeps the Immich
-  logo's room in the app bar.
+  short menu (Sort, Filter, Group; only the entries the screen had before). The menu closes on the first touch anywhere else
+  (the touch still reaches the screen below, so scrolling starts at once); it is an overlay entry with a translucent
+  pointer-down listener (`_showViewMenu`). Each entry opens a bottom sheet (choice list for sort/group, check boxes for the
+  filter). One standard-size icon keeps the Immich logo's room in the app bar.
+- **More sort orders:** `TimelineSortField` gained `takenOldest`, `modifiedOldest`, `addedOldest`, `sizeSmallest` (appended;
+  `.field` / `.ascending` / `.isSize` helpers). SQL screens (photos tab, cloud albums, device screens) run them ascending in
+  the database (unknown sizes stay last); other screens sort in memory. In an album, the newest-first sorts still follow the
+  album's own order setting, the oldest/smallest-first ones always ascend.
+- **Album sorter:** a playing video can be paged by dragging from the frame edge (`ZoomablePhoto(edgeOnly: true)`); tapping a
+  photo, or a video outside its play button, opens Immich's regular viewer (`AssetViewerRoute` with a one-asset timeline).
 - **Smart delete:** the icon follows the remembered choice for photos on both; "server only" trashes the server photos first,
   so declining Android's prompt for a phone-only photo in the same selection no longer cancels it. The icon uses the same
   size/box as the other action icons.
