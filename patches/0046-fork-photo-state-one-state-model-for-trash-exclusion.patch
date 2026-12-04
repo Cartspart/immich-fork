@@ -1,0 +1,1170 @@
+From f7e45362c178603e40d6684dc0f84c4f8d5d2297 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Fri, 4 Dec 2026 00:31:33 +0000
+Subject: [PATCH] fork(photo-state): one state model for trash, exclusions,
+ uploads; auto-exclude vanished trash photos
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../services/background_worker.service.dart   |   2 +
+ mobile/lib/fork/FORK_CHANGES.md               |  36 +++-
+ .../data/backup_exclusion_service.dart        |   7 +
+ .../data/backup_exclusion_sql.dart            |  30 ---
+ .../widgets/empty_trash_dialog.dart           |   9 +-
+ .../photo_state/data/photo_state_service.dart | 194 ++++++++++++++++++
+ .../photo_state/data/photo_state_sql.dart     |  73 +++++++
+ .../fork/photo_state/data/watch_store.dart    |  37 ++++
+ .../photo_state/logic/photo_state_logic.dart  | 141 +++++++++++++
+ .../photo_state/model/photo_state_models.dart | 103 ++++++++++
+ .../smart_delete/smart_delete_action.dart     |  78 +++----
+ .../presentation/actions/restore.action.dart  |   3 +
+ .../widgets/images/thumbnail_tile.widget.dart |  14 +-
+ .../providers/background_sync.provider.dart   |   5 +
+ .../services/foreground_upload.service.dart   |   4 +-
+ .../photo_state/photo_state_logic_test.dart   | 139 +++++++++++++
+ 16 files changed, 785 insertions(+), 90 deletions(-)
+ create mode 100644 mobile/lib/fork/photo_state/data/photo_state_service.dart
+ create mode 100644 mobile/lib/fork/photo_state/data/photo_state_sql.dart
+ create mode 100644 mobile/lib/fork/photo_state/data/watch_store.dart
+ create mode 100644 mobile/lib/fork/photo_state/logic/photo_state_logic.dart
+ create mode 100644 mobile/lib/fork/photo_state/model/photo_state_models.dart
+ create mode 100644 mobile/test/fork/photo_state/photo_state_logic_test.dart
+
+diff --git a/mobile/lib/domain/services/background_worker.service.dart b/mobile/lib/domain/services/background_worker.service.dart
+index 06f6279..da6100b 100644
+--- a/mobile/lib/domain/services/background_worker.service.dart
++++ b/mobile/lib/domain/services/background_worker.service.dart
+@@ -2,6 +2,7 @@ import 'dart:async';
+ import 'dart:ui';
+ 
+ import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
++import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart'; // FORK(photo-state)
+ import 'package:background_downloader/background_downloader.dart';
+ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+@@ -299,6 +300,7 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
+       }
+ 
+       await _ref?.read(backupExclusionServiceProvider).ensureInitialized(); // FORK(backup-exclusions)
++      await _ref?.read(photoStateServiceProvider).reconcile(foreground: false); // FORK(photo-state)
+       final uploadService = _ref?.read(foregroundUploadServiceProvider);
+       var failed = 0;
+       await uploadService?.uploadCandidates(
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index 234ff4f..d6a9d22 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -286,12 +286,13 @@ Code: `mobile/lib/fork/smart_delete/smart_delete_action.dart`. Replaces the beha
+ - **Server only:** trashes on the server (with undo), as before.
+ - **Device only:** asks for Android's device-trash prompt (upstream's cleanup); the photo is also removed from the exclusion list.
+ - **On both:** a tap uses the remembered choice (default: both, which is what upstream does). A long press opens a sheet with
+-  *server and device* / *server only* (keeps the phone copy; if its album is backed up it is added to the exclusion list first,
+-  and rolled back if the server call fails) / *device only* (keeps the server copy). The last choice is remembered in
++  *server and device* / *server only* (keeps the phone copy; the photo waits in the server trash and does **not** touch the
++  exclusion list) / *device only* (keeps the server copy). The last choice is remembered in
+   `settings` (`fork.smart_delete.dual_mode`). In a mixed selection the choice applies to the photos on both; the others follow
+   their own rule. The phone prompt comes first, so declining it cancels everything (as upstream).
+ - Anything that upstream deletes permanently (already in the trash or the locked folder, or a server without trash) is untouched.
+ - Manual uploads also remove the photo from the exclusion list (`ForegroundUploadService._handleUploadSuccess`).
++- The decision of what a delete touches is `planDelete` in `fork/photo_state/logic/photo_state_logic.dart` (unit tested).
+ 
+ | File | Hook |
+ |---|---|
+@@ -301,6 +302,37 @@ Code: `mobile/lib/fork/smart_delete/smart_delete_action.dart`. Replaces the beha
+ | `packages/ui/lib/src/components/column_button.dart` | optional `iconWidget` |
+ | `services/foreground_upload.service.dart` | `forkOnUploaded` callback after a successful upload |
+ 
++## Photo state model (keeps trash, exclusions, uploads and the phone consistent)
++
++Code: `mobile/lib/fork/photo_state/` (pure rules in `logic/`, SQL in `data/photo_state_sql.dart`, service in
++`data/photo_state_service.dart`, tests in `test/fork/photo_state/`). A photo's state is **derived** from three facts, matched
++by checksum: on the phone? server: none / in trash / live? on the exclusion list? (`derivePhotoState`). Nothing else is stored,
++except a small local-only "trash watch" (`settings` key `fork.photo_state.watch`, never sent to the server).
++
++Rules:
++- The exclusion list holds only photos that are on the phone and deliberately **not** on the server.
++- Deleting (trash button) never adds to the list. A photo deleted from the server waits in the server trash (upstream's
++  backup check already treats a trashed server copy as "on the server", so it is not re-uploaded).
++- **Emptying the trash in the app:** the dialog excludes the photos that are still on the phone in a backed-up album
++  (toggle, default on). Declined photos are taken off the watch so the purge does not exclude them anyway.
++- **Trash watch:** while a photo is in the server trash and still on the phone in a backed-up album it is watched. If it
++  later has no server record at all but is still on the phone (purged from the web, another device, or the automatic purge)
++  it is excluded automatically, a local notification is posted, and a toast is shown the next time the app is open.
++  If it comes back (restore/upload) or leaves the phone it is simply dropped. Nothing is concluded when no server photos
++  are synced yet, or when the signed-in user changed.
++- `PhotoStateService.reconcile()` also drops entries whose photo is live on the server (uploaded or restored) or gone from the
++  phone (only when the phone data can be trusted). It runs after every successful remote sync, after a restore, after an
++  in-app purge, and before a background backup (`foreground: false`: notification only).
++- **Photos tab badge:** a phone photo waiting to upload keeps the crossed cloud; an excluded one shows a "blocked" icon.
++
++| File | Hook |
++|---|---|
++| `providers/background_sync.provider.dart` | `onRemoteSyncComplete` calls `reconcile()` |
++| `presentation/actions/restore.action.dart` | `reconcile()` after a restore |
++| `services/foreground_upload.service.dart` | `forkOnUploaded` -> `PhotoStateService.onUploaded` |
++| `domain/services/background_worker.service.dart` | `reconcile(foreground: false)` before the background backup |
++| `presentation/widgets/images/thumbnail_tile.widget.dart` | excluded badge (`forkExcludedChecksumsProvider`) |
++
+ ## Updating to a new upstream version
+ 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
+ 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
+diff --git a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart
+index 673dcde..2d76af8 100644
+--- a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart
++++ b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_service.dart
+@@ -15,6 +15,11 @@ import 'package:openapi/api.dart' show AlbumResponseDto;
+ 
+ final backupExclusionServiceProvider = Provider((ref) => BackupExclusionService(ref));
+ 
++/// The checksums on the list, for badges in the UI. Refreshed whenever the list changes.
++final forkExcludedChecksumsProvider = FutureProvider<Set<String>>(
++  (ref) async => (await ref.read(backupExclusionServiceProvider).load()).checksums,
++);
++
+ /// Owns the "do not back up" list.
+ ///
+ /// The list is kept locally (and read by the backup queries straight from the local database, so deciding what to
+@@ -89,6 +94,7 @@ class BackupExclusionService {
+     final state = await _store.load();
+     final merged = mergeEntries(state.entries, entries.toList());
+     await _store.save(state.copyWith(entries: merged, dirty: true));
++    _ref.invalidate(forkExcludedChecksumsProvider);
+     _scheduleMirror();
+   }
+ 
+@@ -102,6 +108,7 @@ class BackupExclusionService {
+       return;
+     }
+     await _store.save(state.copyWith(entries: withoutChecksums(state.entries, checksums), dirty: true));
++    _ref.invalidate(forkExcludedChecksumsProvider);
+     _scheduleMirror();
+   }
+ 
+diff --git a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart
+index 426e4c9..db1eab4 100644
+--- a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart
++++ b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_sql.dart
+@@ -61,36 +61,6 @@ ORDER BY rae.name COLLATE NOCASE
+     ];
+   }
+ 
+-  /// For the given phone photos: checksum and album name of those that sit in a backed-up album (and not in an excluded
+-  /// one), i.e. the ones automatic backup would upload again if their server copy disappeared.
+-  Future<List<({String checksum, String album})>> syncedInfo(Iterable<String> localIds) async {
+-    final list = localIds.toList();
+-    if (list.isEmpty) {
+-      return [];
+-    }
+-    final rows = await _db
+-        .customSelect(
+-          '''
+-SELECT lae.checksum AS checksum, MIN(la.name) AS album
+-FROM local_asset_entity lae
+-JOIN local_album_asset_entity laa ON laa.asset_id = lae.id
+-JOIN local_album_entity la ON la.id = laa.album_id
+-WHERE lae.id IN (SELECT value FROM json_each(?1))
+-  AND lae.checksum IS NOT NULL
+-  AND la.backup_selection = ?2
+-  AND NOT EXISTS (
+-    SELECT 1 FROM local_album_asset_entity x
+-    JOIN local_album_entity xa ON xa.id = x.album_id
+-    WHERE x.asset_id = lae.id AND xa.backup_selection = ?3
+-  )
+-GROUP BY lae.id
+-''',
+-          variables: [Variable.withString(jsonEncode(list)), Variable.withInt(0), Variable.withInt(2)],
+-        )
+-        .get();
+-    return [for (final r in rows) (checksum: r.read<String>('checksum'), album: r.read<String>('album'))];
+-  }
+-
+   /// Which of [checksums] exist on the phone.
+   Future<Set<String>> presentChecksums(Iterable<String> checksums) async {
+     final list = checksums.toList();
+diff --git a/mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart b/mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart
+index 8c66d26..e968705 100644
+--- a/mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart
++++ b/mobile/lib/fork/backup_exclusions/widgets/empty_trash_dialog.dart
+@@ -6,6 +6,7 @@ import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_servi
+ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+ import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
+ import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
+ import 'package:immich_mobile/generated/translations.g.dart';
+ import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
+ import 'package:immich_mobile/providers/infrastructure/action.provider.dart';
+@@ -43,13 +44,17 @@ Future<bool> showEmptyTrashWithExclusion(BuildContext context, WidgetRef ref) as
+     return true; // cancelled
+   }
+ 
+-  // The exclusion is saved first, so a purge can never be followed by a re-upload.
++  // The exclusion is saved first, so a purge can never be followed by a re-upload. Photos the user chose not to exclude
++  // are taken off the trash watch so the purge does not exclude them anyway.
+   if (exclude) {
+     await service.add([
+       for (final p in photos) ExclusionEntry(checksum: p.checksum, addedAt: DateTime.now(), album: p.album),
+     ]);
+   }
+-  final result = await ref.read(actionProvider.notifier).emptyTrash(user.id);
++  final result = await ref.read(photoStateServiceProvider).purging(
++    exclude ? <String>{} : {for (final p in photos) p.checksum},
++    () => ref.read(actionProvider.notifier).emptyTrash(user.id),
++  );
+   if (context.mounted) {
+     ImmichToast.show(
+       context: context,
+diff --git a/mobile/lib/fork/photo_state/data/photo_state_service.dart b/mobile/lib/fork/photo_state/data/photo_state_service.dart
+new file mode 100644
+index 0000000..d964890
+--- /dev/null
++++ b/mobile/lib/fork/photo_state/data/photo_state_service.dart
+@@ -0,0 +1,194 @@
++import 'dart:async';
++
++import 'package:flutter_local_notifications/flutter_local_notifications.dart';
++import 'package:hooks_riverpod/hooks_riverpod.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/fork/photo_state/data/photo_state_sql.dart';
++import 'package:immich_mobile/fork/photo_state/data/watch_store.dart';
++import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
++import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
++import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
++import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
++import 'package:immich_mobile/providers/infrastructure/toast.provider.dart';
++import 'package:immich_mobile/providers/user.provider.dart';
++import 'package:logging/logging.dart';
++
++final photoStateServiceProvider = Provider((ref) => PhotoStateService(ref));
++
++/// The one place that keeps the exclusion list consistent with the server, the server trash and the phone.
++///
++/// Rules (see FORK_CHANGES.md, "Photo state model"):
++/// - a photo is excluded only when it is on the phone and deliberately not on the server;
++/// - emptying the trash in the app excludes the photos still on the phone (chosen in the dialog);
++/// - photos that vanish from the server trash some other way (web, another device, auto purge) are excluded
++///   automatically and announced;
++/// - an entry goes away when the photo reaches the server (upload, restore) or leaves the phone.
++/// Everything here reads the local database; the only network use is the existing mirror of the exclusion list.
++class PhotoStateService {
++  final Ref _ref;
++  final Logger _log = Logger('PhotoStateService');
++
++  Future<void>? _running;
++  bool _again = false;
++  int _purging = 0;
++
++  PhotoStateService(this._ref);
++
++  BackupExclusionService get _exclusions => _ref.read(backupExclusionServiceProvider);
++
++  /// Runs [body] (an in-app purge of the trash) with [reconcile] paused, then reconciles. [declined] are photos the
++  /// user chose not to exclude: they are no longer watched, so the purge does not exclude them behind their back.
++  Future<T> purging<T>(Set<String> declined, Future<T> Function() body) async {
++    _purging++;
++    try {
++      if (declined.isNotEmpty) {
++        final db = _ref.read(driftProvider);
++        final state = await WatchStore(db).load();
++        await WatchStore(db).save(
++          state.copyWith(items: state.items.where((i) => !declined.contains(i.checksum)).toList()),
++        );
++      }
++      return await body();
++    } finally {
++      _purging--;
++      unawaited(reconcile());
++    }
++  }
++
++  /// Phone copies were deleted (or the photo was uploaded): they cannot stay on the list.
++  Future<void> onLeftPhone(Set<String> checksums) => _exclusions.remove(checksums);
++
++  Future<void> onUploaded(String checksum) => _exclusions.remove({checksum});
++
++  /// Brings the exclusion list and the trash watch up to date with the local database. Safe to call often.
++  Future<void> reconcile({bool foreground = true}) async {
++    if (_purging > 0) {
++      return;
++    }
++    if (_running != null) {
++      _again = true;
++      return _running;
++    }
++    final run = _running = _reconcile(foreground).whenComplete(() => _running = null);
++    await run;
++    if (_again) {
++      _again = false;
++      await reconcile(foreground: foreground);
++    }
++  }
++
++  Future<void> _reconcile(bool foreground) async {
++    try {
++      final user = _ref.read(currentUserProvider);
++      if (user == null) {
++        return;
++      }
++      final exclusionState = await _exclusions.load();
++      if (!exclusionState.initialized) {
++        return; // the list is not known yet on this install
++      }
++      final db = _ref.read(driftProvider);
++      final sql = PhotoStateSql(db);
++      final exclusionSql = BackupExclusionSql(db);
++
++      // 1. Entries that are wrong now (uploaded/restored, or gone from the phone).
++      if (exclusionState.entries.isNotEmpty) {
++        final checksums = exclusionState.checksums;
++        final server = await sql.serverPresence(user.id, checksums);
++        final counts = await exclusionSql.deviceCounts();
++        final present = await exclusionSql.presentChecksums(checksums);
++        final drop = invalidExclusions(
++          exclusionState.entries,
++          liveOnServer: server.live,
++          presentOnPhone: present,
++          unhashedCount: counts.unhashed,
++          localAssetCount: counts.total,
++        );
++        if (drop.isNotEmpty) {
++          await _exclusions.remove(drop);
++        }
++      }
++
++      // 2. The trash watch.
++      final store = WatchStore(db);
++      var watch = await store.load();
++      if (watch.userId != user.id) {
++        watch = WatchState(userId: user.id, pendingNotice: watch.userId == null ? watch.pendingNotice : 0);
++      }
++      final excluded = (await _exclusions.load()).checksums;
++      final trashedNow = [
++        for (final p in await exclusionSql.trashedWithSyncedCopy(user.id))
++          WatchItem(checksum: p.checksum, name: p.name, album: p.album, since: DateTime.now()),
++      ];
++      final watchedChecksums = {for (final i in watch.items) i.checksum};
++      final server = await sql.serverPresence(user.id, watchedChecksums);
++      final onPhone = await sql.backedUpOnPhone(watchedChecksums);
++      final trusted = await sql.remoteCount(user.id) > 0;
++      final update = updateWatch(
++        watch: watch.items,
++        trashedNow: trashedNow,
++        liveOnServer: server.live,
++        trashedOnServer: server.trashed,
++        backedUpOnPhone: onPhone,
++        excluded: excluded,
++        serverDataTrusted: trusted,
++      );
++
++      var notice = watch.pendingNotice;
++      if (update.promote.isNotEmpty) {
++        await _exclusions.add([
++          for (final p in update.promote) ExclusionEntry(checksum: p.checksum, addedAt: DateTime.now(), album: p.album),
++        ]);
++        notice += update.promote.length;
++        unawaited(_notify(update.promote.length));
++      }
++      await store.save(WatchState(userId: user.id, items: update.items, pendingNotice: notice));
++
++      if (foreground && notice > 0) {
++        await _announce(notice);
++      }
++    } catch (error, stack) {
++      _log.warning('Reconcile failed', error, stack);
++    }
++  }
++
++  /// Shows the in-app message for automatic exclusions that happened since it was last shown (only while the app is
++  /// open; otherwise the count waits until the next launch).
++  Future<void> _announce(int count) async {
++    final state = _ref.read(appStateProvider);
++    if (state != AppLifeCycleEnum.resumed && state != AppLifeCycleEnum.active) {
++      return;
++    }
++    final db = _ref.read(driftProvider);
++    final store = WatchStore(db);
++    final latest = await store.load();
++    await store.save(latest.copyWith(pendingNotice: 0));
++    _ref.read(toastServiceProvider).success(_message(count), toast: const ToastOption(timeout: Duration(seconds: 8)));
++  }
++
++  static String _message(int count) =>
++      '$count ${count == 1 ? 'photo was' : 'photos were'} excluded from backup because ${count == 1 ? 'it was' : 'they were'} '
++      'removed from the server automatically or from another device.';
++
++  Future<void> _notify(int count) async {
++    try {
++      await FlutterLocalNotificationsPlugin().show(
++        7301,
++        'Excluded from backup',
++        _message(count),
++        const NotificationDetails(
++          android: AndroidNotificationDetails(
++            'fork_backup_exclusions',
++            'Backup exclusions',
++            channelDescription: 'Tells you when photos are excluded from backup automatically',
++          ),
++          iOS: DarwinNotificationDetails(),
++        ),
++      );
++    } catch (error, stack) {
++      _log.warning('Could not show the notification', error, stack);
++    }
++  }
++}
+diff --git a/mobile/lib/fork/photo_state/data/photo_state_sql.dart b/mobile/lib/fork/photo_state/data/photo_state_sql.dart
+new file mode 100644
+index 0000000..50503b4
+--- /dev/null
++++ b/mobile/lib/fork/photo_state/data/photo_state_sql.dart
+@@ -0,0 +1,73 @@
++import 'dart:convert';
++
++import 'package:drift/drift.dart';
++import 'package:immich_mobile/data/db/main/database.dart';
++
++/// Read-only queries on the local database for the photo state model (no network).
++class PhotoStateSql {
++  final Drift _db;
++
++  const PhotoStateSql(this._db);
++
++  /// For [checksums] owned by [userId]: those live on the server, and those in the server trash.
++  Future<({Set<String> live, Set<String> trashed})> serverPresence(String userId, Iterable<String> checksums) async {
++    final list = checksums.toSet().toList();
++    if (list.isEmpty) {
++      return (live: <String>{}, trashed: <String>{});
++    }
++    final rows = await _db
++        .customSelect(
++          '''
++SELECT checksum, MAX(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS live
++FROM remote_asset_entity
++WHERE owner_id = ?1 AND checksum IN (SELECT value FROM json_each(?2))
++GROUP BY checksum
++''',
++          variables: [Variable.withString(userId), Variable.withString(jsonEncode(list))],
++        )
++        .get();
++    final live = <String>{};
++    final trashed = <String>{};
++    for (final r in rows) {
++      (r.read<int>('live') == 1 ? live : trashed).add(r.read<String>('checksum'));
++    }
++    return (live: live, trashed: trashed);
++  }
++
++  /// Of [checksums], those on the phone in a backed-up album (and not in an excluded one), with that album's name.
++  Future<Map<String, String>> backedUpOnPhone(Iterable<String> checksums) async {
++    final list = checksums.toSet().toList();
++    if (list.isEmpty) {
++      return {};
++    }
++    final rows = await _db
++        .customSelect(
++          '''
++SELECT lae.checksum AS checksum, MIN(la.name) AS album
++FROM local_asset_entity lae
++JOIN local_album_asset_entity laa ON laa.asset_id = lae.id
++JOIN local_album_entity la ON la.id = laa.album_id
++WHERE lae.checksum IN (SELECT value FROM json_each(?1))
++  AND la.backup_selection = 0
++  AND NOT EXISTS (
++    SELECT 1 FROM local_album_asset_entity x
++    JOIN local_album_entity xa ON xa.id = x.album_id
++    WHERE x.asset_id = lae.id AND xa.backup_selection = 2
++  )
++GROUP BY lae.checksum
++''',
++          variables: [Variable.withString(jsonEncode(list))],
++        )
++        .get();
++    return {for (final r in rows) r.read<String>('checksum'): r.read<String>('album')};
++  }
++
++  /// How many server photos [userId] has locally. Zero means the server data has not been synced (yet), so nothing
++  /// can be concluded from a photo's absence.
++  Future<int> remoteCount(String userId) async {
++    final row = await _db
++        .customSelect('SELECT COUNT(*) AS n FROM remote_asset_entity WHERE owner_id = ?1', variables: [Variable.withString(userId)])
++        .getSingle();
++    return row.read<int>('n');
++  }
++}
+diff --git a/mobile/lib/fork/photo_state/data/watch_store.dart b/mobile/lib/fork/photo_state/data/watch_store.dart
+new file mode 100644
+index 0000000..32d496a
+--- /dev/null
++++ b/mobile/lib/fork/photo_state/data/watch_store.dart
+@@ -0,0 +1,37 @@
++import 'dart:convert';
++
++import 'package:drift/drift.dart' show Value;
++import 'package:immich_mobile/data/db/main/database.dart';
++import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
++import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
++
++/// Keeps [WatchState] as one JSON row in the existing `settings` table (local only, never mirrored to the server).
++class WatchStore {
++  static const String settingsKey = 'fork.photo_state.watch';
++
++  final Drift _db;
++
++  const WatchStore(this._db);
++
++  Future<WatchState> load() async {
++    try {
++      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
++      final raw = row?.value;
++      return raw == null ? const WatchState() : WatchState.fromJson(jsonDecode(raw));
++    } catch (_) {
++      return const WatchState();
++    }
++  }
++
++  Future<void> save(WatchState state) {
++    return _db
++        .into(_db.settingsEntity)
++        .insertOnConflictUpdate(
++          SettingsEntityCompanion.insert(
++            key: settingsKey,
++            value: Value(jsonEncode(state.toJson())),
++            updatedAt: Value(DateTime.now()),
++          ),
++        );
++  }
++}
+diff --git a/mobile/lib/fork/photo_state/logic/photo_state_logic.dart b/mobile/lib/fork/photo_state/logic/photo_state_logic.dart
+new file mode 100644
+index 0000000..be8a0dd
+--- /dev/null
++++ b/mobile/lib/fork/photo_state/logic/photo_state_logic.dart
+@@ -0,0 +1,141 @@
++import 'package:immich_mobile/fork/backup_exclusions/logic/exclusion_logic.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
++
++/// The single place that decides which state a photo is in.
++PhotoState derivePhotoState({
++  required bool onPhone,
++  required ServerPresence server,
++  required bool excluded,
++  required bool inBackedUpAlbum,
++}) {
++  if (server == ServerPresence.live && excluded) {
++    return PhotoState.invalid;
++  }
++  if (!onPhone) {
++    return switch (server) {
++      ServerPresence.live => PhotoState.serverOnly,
++      ServerPresence.trashed => PhotoState.inServerTrash,
++      ServerPresence.none => PhotoState.gone,
++    };
++  }
++  return switch (server) {
++    ServerPresence.live => PhotoState.synced,
++    ServerPresence.trashed => PhotoState.inServerTrash,
++    ServerPresence.none =>
++      excluded
++          ? PhotoState.notBackedUp
++          : (inBackedUpAlbum ? PhotoState.pendingUpload : PhotoState.phoneOnly),
++  };
++}
++
++typedef LocalRef = ({String localId, String? checksum});
++typedef BothRef = ({String remoteId, String localId, String? checksum});
++
++/// A delete request split by where each photo lives.
++class DeleteSelection {
++  final List<String> serverIds;
++  final List<LocalRef> deviceOnly;
++  final List<BothRef> both;
++
++  const DeleteSelection({this.serverIds = const [], this.deviceOnly = const [], this.both = const []});
++}
++
++class DeletePlan {
++  final List<String> trashServerIds;
++  final List<String> deleteLocalIds;
++
++  /// Photos that leave the phone: they can no longer be on the exclusion list.
++  final Set<String> clearExclusionFor;
++
++  const DeletePlan({required this.trashServerIds, required this.deleteLocalIds, required this.clearExclusionFor});
++}
++
++/// What a delete does for [mode] (which only matters for photos on both). Deleting never adds to the exclusion list:
++/// that happens only when the trash is emptied (or its content vanishes), see [updateWatch].
++DeletePlan planDelete(DeleteSelection selection, DualDeleteMode mode) {
++  final serverToo = mode != DualDeleteMode.deviceOnly;
++  final deviceToo = mode != DualDeleteMode.serverOnly;
++  return DeletePlan(
++    trashServerIds: [...selection.serverIds, if (serverToo) ...selection.both.map((b) => b.remoteId)],
++    deleteLocalIds: [...selection.deviceOnly.map((d) => d.localId), if (deviceToo) ...selection.both.map((b) => b.localId)],
++    clearExclusionFor: {
++      for (final d in selection.deviceOnly)
++        if (d.checksum != null) d.checksum!,
++      if (deviceToo)
++        for (final b in selection.both)
++          if (b.checksum != null) b.checksum!,
++    },
++  );
++}
++
++/// Exclusion entries that are no longer valid: the server has a live copy (uploaded or restored), or the photo is gone
++/// from a phone whose data can be trusted. An entry whose photo is only in the server trash is left alone (it is about
++/// to be purged).
++Set<String> invalidExclusions(
++  List<ExclusionEntry> entries, {
++  required Set<String> liveOnServer,
++  required Set<String> presentOnPhone,
++  required int unhashedCount,
++  required int localAssetCount,
++}) {
++  return {
++    for (final e in entries)
++      if (liveOnServer.contains(e.checksum)) e.checksum,
++    for (final e in staleEntries(
++      entries,
++      presentChecksums: presentOnPhone,
++      unhashedCount: unhashedCount,
++      localAssetCount: localAssetCount,
++    ))
++      e.checksum,
++  };
++}
++
++class WatchUpdate {
++  /// The new watch list.
++  final List<WatchItem> items;
++
++  /// Photos that disappeared from the server trash while still on the phone: exclude them.
++  final List<WatchItem> promote;
++
++  const WatchUpdate({required this.items, required this.promote});
++}
++
++/// Follows photos in the server trash. A watched photo that
++/// - is excluded already, or is live on the server again (restored/uploaded), or whose phone copy is gone: dropped;
++/// - is still in the trash: kept;
++/// - has no server record any more but is still on the phone in a backed-up album: promoted (excluded automatically).
++/// If [serverDataTrusted] is false (e.g. the server data was just reset) nothing is promoted or dropped.
++WatchUpdate updateWatch({
++  required List<WatchItem> watch,
++  required List<WatchItem> trashedNow,
++  required Set<String> liveOnServer,
++  required Set<String> trashedOnServer,
++  required Map<String, String> backedUpOnPhone,
++  required Set<String> excluded,
++  required bool serverDataTrusted,
++}) {
++  final kept = <WatchItem>[];
++  final promote = <WatchItem>[];
++  for (final w in watch) {
++    if (excluded.contains(w.checksum) || liveOnServer.contains(w.checksum)) {
++      continue;
++    }
++    if (trashedOnServer.contains(w.checksum) || !serverDataTrusted) {
++      kept.add(w);
++      continue;
++    }
++    final album = backedUpOnPhone[w.checksum];
++    if (album != null) {
++      promote.add(WatchItem(checksum: w.checksum, name: w.name, album: album, since: w.since));
++    }
++  }
++  final known = {for (final w in kept) w.checksum};
++  for (final t in trashedNow) {
++    if (!excluded.contains(t.checksum) && known.add(t.checksum)) {
++      kept.add(t);
++    }
++  }
++  return WatchUpdate(items: kept, promote: promote);
++}
+diff --git a/mobile/lib/fork/photo_state/model/photo_state_models.dart b/mobile/lib/fork/photo_state/model/photo_state_models.dart
+new file mode 100644
+index 0000000..26a3e8e
+--- /dev/null
++++ b/mobile/lib/fork/photo_state/model/photo_state_models.dart
+@@ -0,0 +1,103 @@
++/// What "delete" does to a photo that is both on the server and on this phone.
++enum DualDeleteMode {
++  /// Server trash and phone trash (what upstream does).
++  both,
++
++  /// Server trash only; the phone copy stays.
++  serverOnly,
++
++  /// Phone only; the server copy stays.
++  deviceOnly,
++}
++
++/// Where the server stands on a photo (matched by checksum, for the signed-in user).
++enum ServerPresence { none, trashed, live }
++
++/// The one state every photo is in, derived from three facts (see FORK_CHANGES.md, "Photo state model").
++enum PhotoState {
++  /// On the phone in a backed-up album, not on the server yet: automatic backup will upload it.
++  pendingUpload,
++
++  /// On the phone and deliberately not on the server (on the exclusion list).
++  notBackedUp,
++
++  /// On the phone only, in an album that is not backed up.
++  phoneOnly,
++
++  /// On the phone and the server.
++  synced,
++
++  /// In the server trash (with or without a phone copy).
++  inServerTrash,
++
++  /// On the server only.
++  serverOnly,
++
++  /// Excluded although the server has a live copy: the exclusion is wrong and is removed by reconcile.
++  invalid,
++
++  /// Nowhere.
++  gone,
++}
++
++/// A photo in the server trash whose phone copy is in a backed-up album. If the server copy vanishes without the app
++/// restoring it, this photo is excluded from backup automatically.
++class WatchItem {
++  final String checksum;
++  final String name;
++  final String album;
++  final DateTime since;
++
++  const WatchItem({required this.checksum, required this.name, required this.album, required this.since});
++
++  Map<String, Object> toJson() => {'c': checksum, 'n': name, 'a': album, 't': since.millisecondsSinceEpoch};
++
++  static WatchItem? fromJson(Object? json) {
++    if (json is! Map || json['c'] is! String) {
++      return null;
++    }
++    final t = json['t'];
++    return WatchItem(
++      checksum: json['c'] as String,
++      name: json['n'] is String ? json['n'] as String : '',
++      album: json['a'] is String ? json['a'] as String : '',
++      since: DateTime.fromMillisecondsSinceEpoch(t is num ? t.toInt() : 0),
++    );
++  }
++}
++
++/// Local-only bookkeeping (never sent to the server): the watched trash photos and the number of photos that were
++/// excluded automatically and not yet announced inside the app.
++class WatchState {
++  final String? userId;
++  final List<WatchItem> items;
++  final int pendingNotice;
++
++  const WatchState({this.userId, this.items = const [], this.pendingNotice = 0});
++
++  WatchState copyWith({String? userId, List<WatchItem>? items, int? pendingNotice}) => WatchState(
++    userId: userId ?? this.userId,
++    items: items ?? this.items,
++    pendingNotice: pendingNotice ?? this.pendingNotice,
++  );
++
++  Map<String, Object?> toJson() => {
++    'v': 1,
++    'userId': userId,
++    'notice': pendingNotice,
++    'items': [for (final i in items) i.toJson()],
++  };
++
++  factory WatchState.fromJson(Object? json) {
++    if (json is! Map) {
++      return const WatchState();
++    }
++    final items = json['items'];
++    final notice = json['notice'];
++    return WatchState(
++      userId: json['userId'] is String ? json['userId'] as String : null,
++      pendingNotice: notice is num ? notice.toInt() : 0,
++      items: items is List ? items.map(WatchItem.fromJson).whereType<WatchItem>().toList() : const [],
++    );
++  }
++}
+diff --git a/mobile/lib/fork/smart_delete/smart_delete_action.dart b/mobile/lib/fork/smart_delete/smart_delete_action.dart
+index 097008d..f2b57d5 100644
+--- a/mobile/lib/fork/smart_delete/smart_delete_action.dart
++++ b/mobile/lib/fork/smart_delete/smart_delete_action.dart
+@@ -7,9 +7,9 @@ import 'package:immich_mobile/constants/enums.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+ import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
+ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+-import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
+-import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
+-import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
++import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
++import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
+ import 'package:immich_mobile/generated/translations.g.dart';
+ import 'package:immich_mobile/presentation/actions/action.dart';
+ import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
+@@ -19,18 +19,6 @@ import 'package:immich_mobile/providers/user.provider.dart';
+ import 'package:immich_mobile/services/toast.service.dart';
+ import 'package:immich_mobile/utils/error_handler.dart';
+ 
+-/// What "delete" does to a photo that is both on the server and on this phone.
+-enum DualDeleteMode {
+-  /// Server trash and phone trash (what upstream does).
+-  both,
+-
+-  /// Server trash only; the phone copy stays and, if its album is backed up, is excluded from backup.
+-  serverOnly,
+-
+-  /// Phone only; the server copy stays.
+-  deviceOnly,
+-}
+-
+ /// Remembers the last choice for photos that are on both, as one row in the `settings` table.
+ class SmartDeleteStore {
+   static const String settingsKey = 'fork.smart_delete.dual_mode';
+@@ -160,44 +148,32 @@ Future<void> _run(
+ ) async {
+   final assetService = ref.read(assetServiceProvider);
+   final toast = ref.read(toastServiceProvider);
+-  final exclusions = ref.read(backupExclusionServiceProvider);
+-
+-  final trashServer = [...selection.serverIds, if (mode != DualDeleteMode.deviceOnly) ...selection.both.map((b) => b.remoteId)];
+-  final deleteLocal = [
+-    ...selection.deviceOnly.map((d) => d.localId),
+-    if (mode != DualDeleteMode.serverOnly) ...selection.both.map((b) => b.localId),
+-  ];
+-  final deletedChecksums = <String>{
+-    for (final d in selection.deviceOnly)
+-      if (d.checksum != null) d.checksum!,
+-    if (mode != DualDeleteMode.serverOnly)
+-      for (final b in selection.both)
+-        if (b.checksum != null) b.checksum!,
+-  };
++  final photoState = ref.read(photoStateServiceProvider);
++
++  final plan = planDelete(
++    DeleteSelection(
++      serverIds: selection.serverIds,
++      deviceOnly: selection.deviceOnly,
++      both: selection.both,
++    ),
++    mode,
++  );
++  final trashServer = plan.trashServerIds;
+ 
+-  List<ExclusionEntry> added = const [];
+   try {
+     // 1. The phone copies first (like upstream): if you decline Android's prompt, nothing else happens.
+     var deviceCount = 0;
+-    if (deleteLocal.isNotEmpty) {
+-      deviceCount = await cleanupLocal(context, ref, deleteLocal, isLocalOnly: selection.deviceOnly.isNotEmpty);
++    if (plan.deleteLocalIds.isNotEmpty) {
++      deviceCount = await cleanupLocal(context, ref, plan.deleteLocalIds, isLocalOnly: selection.deviceOnly.isNotEmpty);
+       if (deviceCount <= 0) {
+         return;
+       }
+-      // A photo that is gone from the phone has no business on the "do not back up" list.
+-      await exclusions.remove(deletedChecksums);
++      // A photo that left the phone cannot stay on the "do not back up" list.
++      await photoState.onLeftPhone(plan.clearExclusionFor);
+     }
+ 
+-    // 2. Server only while the phone copy stays: keep it from coming back through backup.
+-    if (mode == DualDeleteMode.serverOnly && selection.both.isNotEmpty) {
+-      final info = await BackupExclusionSql(ref.read(driftProvider)).syncedInfo(selection.both.map((b) => b.localId));
+-      added = [for (final i in info) ExclusionEntry(checksum: i.checksum, addedAt: DateTime.now(), album: i.album)];
+-      if (added.isNotEmpty) {
+-        await exclusions.add(added);
+-      }
+-    }
+-
+-    // 3. The server.
++    // 2. The server. Deleting never excludes a photo from backup: it waits in the trash, and only when it leaves the
++    //    trash while still on the phone does it get excluded (see PhotoStateService).
+     if (trashServer.isNotEmpty) {
+       await assetService.trash(trashServer);
+     }
+@@ -213,15 +189,15 @@ Future<void> _run(
+     }
+     toast.success(
+       message,
+-      toast: trashServer.isEmpty ? null : ToastOption(onUndo: () => assetService.restoreTrash(trashServer)),
++      toast: trashServer.isEmpty ? null : ToastOption(
++              onUndo: () async {
++                await assetService.restoreTrash(trashServer);
++                unawaited(photoState.reconcile());
++              },
++            ),
+     );
+     ref.read(clearSelectionProvider(source))();
+   } catch (error, stack) {
+-    if (added.isNotEmpty) {
+-      try {
+-        await exclusions.remove({for (final e in added) e.checksum});
+-      } catch (_) {}
+-    }
+     handleError(error, stack: stack, description: "Failed to delete assets");
+   }
+ }
+@@ -303,7 +279,7 @@ class _ModeSheetState extends State<_ModeSheet> {
+             DualDeleteMode.serverOnly,
+             Icons.cloud_off_outlined,
+             'From server only',
+-            'Keeps the phone copy and stops it from being backed up again',
++            'Keeps the phone copy; it waits in the server trash',
+           ),
+           option(DualDeleteMode.deviceOnly, Icons.phonelink_erase_outlined, 'From device only', 'Keeps the copy on the server'),
+           const SizedBox(height: 8),
+diff --git a/mobile/lib/presentation/actions/restore.action.dart b/mobile/lib/presentation/actions/restore.action.dart
+index 1ce444e..1c68b72 100644
+--- a/mobile/lib/presentation/actions/restore.action.dart
++++ b/mobile/lib/presentation/actions/restore.action.dart
+@@ -1,3 +1,5 @@
++import 'dart:async';
++import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart'; // FORK(photo-state)
+ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/constants/enums.dart';
+@@ -38,6 +40,7 @@ class RestoreAction extends AssetActionBuilder {
+ 
+     try {
+       await assetService.restoreTrash(assetIds);
++      unawaited(ref.read(photoStateServiceProvider).reconcile()); // FORK(photo-state): restored photos leave the exclusion list
+       toastService.success(message, toast: .new(onUndo: () => assetService.trash(assetIds)));
+       clearSelection();
+     } catch (error, stack) {
+diff --git a/mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart b/mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart
+index 4e6a62a..21999c6 100644
+--- a/mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart
++++ b/mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart
+@@ -1,5 +1,6 @@
+ import 'package:auto_route/auto_route.dart';
+ import 'package:flutter/material.dart';
++import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(photo-state)
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+ import 'package:immich_mobile/extensions/build_context_extensions.dart';
+@@ -64,6 +65,12 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
+     final bool storageIndicator =
+         ref.watch(appConfigProvider.select((s) => s.timeline.storageIndicator)) && widget.showStorageIndicator;
+ 
++    // FORK(photo-state): is this phone photo on the "do not back up" list?
++    final forkChecksum = asset?.checksum;
++    final bool forkExcluded =
++        forkChecksum != null &&
++        ref.watch(forkExcludedChecksumsProvider.select((v) => v.valueOrNull?.contains(forkChecksum) ?? false));
++
+     if (!isCurrentAsset) {
+       _hideIndicators = false;
+     }
+@@ -160,11 +167,12 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
+                     opacity: _hideIndicators ? 0.0 : 1.0,
+                     duration: Durations.short4,
+                     child: switch (asset.storage) {
+-                      AssetState.local => const Align(
++                      AssetState.local => Align(
+                         alignment: Alignment.bottomRight,
+                         child: Padding(
+-                          padding: EdgeInsets.only(right: 10.0, bottom: 6.0),
+-                          child: _TileOverlayIcon(Icons.cloud_off_outlined),
++                          padding: const EdgeInsets.only(right: 10.0, bottom: 6.0),
++                          // FORK(photo-state): excluded photos get their own badge; the crossed cloud keeps meaning "waiting to upload"
++                          child: _TileOverlayIcon(forkExcluded ? Icons.block : Icons.cloud_off_outlined),
+                         ),
+                       ),
+                       AssetState.remote => const Align(
+diff --git a/mobile/lib/providers/background_sync.provider.dart b/mobile/lib/providers/background_sync.provider.dart
+index 00477e4..bd42975 100644
+--- a/mobile/lib/providers/background_sync.provider.dart
++++ b/mobile/lib/providers/background_sync.provider.dart
+@@ -1,3 +1,5 @@
++import 'dart:async';
++import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart'; // FORK(photo-state)
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/domain/utils/background_sync.dart';
+ import 'package:immich_mobile/providers/backup/backup.provider.dart';
+@@ -17,6 +19,9 @@ final backgroundSyncProvider = Provider<BackgroundSyncManager>((ref) {
+     },
+     onRemoteSyncComplete: (isSuccess) {
+       syncStatusNotifier.completeRemoteSync();
++      if (isSuccess == true) {
++        unawaited(ref.read(photoStateServiceProvider).reconcile()); // FORK(photo-state)
++      }
+       // ignore: dispose-provided-instances
+       final backupNotifier = ref.read(backupProvider.notifier);
+       if (backupNotifier.mounted) {
+diff --git a/mobile/lib/services/foreground_upload.service.dart b/mobile/lib/services/foreground_upload.service.dart
+index cea4a1e..d4a5ffe 100644
+--- a/mobile/lib/services/foreground_upload.service.dart
++++ b/mobile/lib/services/foreground_upload.service.dart
+@@ -11,7 +11,7 @@ import 'package:immich_mobile/domain/services/asset.service.dart';
+ import 'package:immich_mobile/entities/store.entity.dart';
+ import 'package:immich_mobile/extensions/network_capability_extensions.dart';
+ import 'package:immich_mobile/extensions/platform_extensions.dart';
+-import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart'; // FORK(backup-exclusions)
++import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart'; // FORK(backup-exclusions)
+ import 'package:immich_mobile/fork/remember_uploads/share_upload_matcher.dart'; // FORK(remember-uploads)
+ import 'package:immich_mobile/generated/translations.g.dart';
+ import 'package:immich_mobile/infrastructure/repositories/backup.repository.dart';
+@@ -49,7 +49,7 @@ final foregroundUploadServiceProvider = Provider((ref) {
+     ref.watch(assetMediaRepositoryProvider),
+     ref.watch(assetServiceProvider),
+     forkShareMatcher: ShareUploadMatcher(ref.watch(driftProvider), ref.watch(nativeSyncApiProvider)), // FORK(remember-uploads)
+-    forkOnUploaded: (checksum) => ref.read(backupExclusionServiceProvider).remove({checksum}), // FORK(backup-exclusions)
++    forkOnUploaded: (checksum) => ref.read(photoStateServiceProvider).onUploaded(checksum), // FORK(backup-exclusions, photo-state)
+   );
+ });
+ 
+diff --git a/mobile/test/fork/photo_state/photo_state_logic_test.dart b/mobile/test/fork/photo_state/photo_state_logic_test.dart
+new file mode 100644
+index 0000000..d608d9f
+--- /dev/null
++++ b/mobile/test/fork/photo_state/photo_state_logic_test.dart
+@@ -0,0 +1,139 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
++import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
++
++WatchItem w(String c) => WatchItem(checksum: c, name: '$c.jpg', album: 'Camera', since: DateTime.utc(2026, 1, 1));
++ExclusionEntry e(String c) => ExclusionEntry(checksum: c, addedAt: DateTime.utc(2026, 1, 1));
++
++void main() {
++  group('derivePhotoState', () {
++    PhotoState s(bool phone, ServerPresence srv, {bool excluded = false, bool album = true}) =>
++        derivePhotoState(onPhone: phone, server: srv, excluded: excluded, inBackedUpAlbum: album);
++
++    test('covers the table', () {
++      expect(s(true, ServerPresence.none), PhotoState.pendingUpload);
++      expect(s(true, ServerPresence.none, excluded: true), PhotoState.notBackedUp);
++      expect(s(true, ServerPresence.none, album: false), PhotoState.phoneOnly);
++      expect(s(true, ServerPresence.live), PhotoState.synced);
++      expect(s(true, ServerPresence.trashed), PhotoState.inServerTrash);
++      expect(s(false, ServerPresence.live), PhotoState.serverOnly);
++      expect(s(false, ServerPresence.trashed), PhotoState.inServerTrash);
++      expect(s(false, ServerPresence.none), PhotoState.gone);
++      expect(s(true, ServerPresence.live, excluded: true), PhotoState.invalid);
++    });
++  });
++
++  group('planDelete', () {
++    const sel = DeleteSelection(
++      serverIds: ['s1'],
++      deviceOnly: [(localId: 'l1', checksum: 'c1')],
++      both: [(remoteId: 'r2', localId: 'l2', checksum: 'c2')],
++    );
++
++    test('both', () {
++      final p = planDelete(sel, DualDeleteMode.both);
++      expect(p.trashServerIds, ['s1', 'r2']);
++      expect(p.deleteLocalIds, ['l1', 'l2']);
++      expect(p.clearExclusionFor, {'c1', 'c2'});
++    });
++
++    test('server only never touches the exclusion list or the phone copy of synced photos', () {
++      final p = planDelete(sel, DualDeleteMode.serverOnly);
++      expect(p.trashServerIds, ['s1', 'r2']);
++      expect(p.deleteLocalIds, ['l1']);
++      expect(p.clearExclusionFor, {'c1'});
++    });
++
++    test('device only keeps the server copy', () {
++      final p = planDelete(sel, DualDeleteMode.deviceOnly);
++      expect(p.trashServerIds, ['s1']);
++      expect(p.deleteLocalIds, ['l1', 'l2']);
++    });
++  });
++
++  test('invalidExclusions: live on server, or gone from a trusted phone', () {
++    final r = invalidExclusions(
++      [e('a'), e('b'), e('c')],
++      liveOnServer: {'a'},
++      presentOnPhone: {'a', 'c'},
++      unhashedCount: 0,
++      localAssetCount: 10,
++    );
++    expect(r, {'a', 'b'});
++    expect(
++      invalidExclusions([e('b')], liveOnServer: {}, presentOnPhone: {}, unhashedCount: 3, localAssetCount: 10),
++      isEmpty,
++    );
++  });
++
++  group('updateWatch', () {
++    WatchUpdate run({
++      List<WatchItem> watch = const [],
++      List<WatchItem> trashedNow = const [],
++      Set<String> live = const {},
++      Set<String> trashed = const {},
++      Map<String, String> onPhone = const {},
++      Set<String> excluded = const {},
++      bool trusted = true,
++    }) => updateWatch(
++      watch: watch,
++      trashedNow: trashedNow,
++      liveOnServer: live,
++      trashedOnServer: trashed,
++      backedUpOnPhone: onPhone,
++      excluded: excluded,
++      serverDataTrusted: trusted,
++    );
++
++    test('starts watching trashed photos', () {
++      final u = run(trashedNow: [w('a')], trashed: {'a'});
++      expect(u.items.map((i) => i.checksum), ['a']);
++      expect(u.promote, isEmpty);
++    });
++
++    test('keeps watching while in the trash', () {
++      final u = run(watch: [w('a')], trashedNow: [w('a')], trashed: {'a'});
++      expect(u.items.length, 1);
++      expect(u.promote, isEmpty);
++    });
++
++    test('restored photo is dropped', () {
++      final u = run(watch: [w('a')], live: {'a'}, onPhone: {'a': 'Camera'});
++      expect(u.items, isEmpty);
++      expect(u.promote, isEmpty);
++    });
++
++    test('vanished from the server but still on the phone is promoted', () {
++      final u = run(watch: [w('a')], onPhone: {'a': 'Camera'});
++      expect(u.promote.map((i) => i.checksum), ['a']);
++      expect(u.items, isEmpty);
++    });
++
++    test('vanished and gone from the phone is just dropped', () {
++      final u = run(watch: [w('a')]);
++      expect(u.promote, isEmpty);
++      expect(u.items, isEmpty);
++    });
++
++    test('already excluded is dropped, not promoted twice', () {
++      final u = run(watch: [w('a')], onPhone: {'a': 'Camera'}, excluded: {'a'});
++      expect(u.promote, isEmpty);
++      expect(u.items, isEmpty);
++    });
++
++    test('untrusted server data changes nothing', () {
++      final u = run(watch: [w('a')], onPhone: {'a': 'Camera'}, trusted: false);
++      expect(u.promote, isEmpty);
++      expect(u.items.length, 1);
++    });
++  });
++
++  test('WatchState round trips', () {
++    final s = WatchState(userId: 'u', items: [w('a')], pendingNotice: 2);
++    final back = WatchState.fromJson(s.toJson());
++    expect(back.userId, 'u');
++    expect(back.pendingNotice, 2);
++    expect(back.items.single.checksum, 'a');
++  });
++}
+-- 
+2.43.0
+
