@@ -1,0 +1,609 @@
+From 1c1a0ec3e5ff86d7648b2f3d04b4dc91205d9943 Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Fri, 4 Dec 2026 05:03:53 +0000
+Subject: [PATCH] fork: device screens get modified sort + filter; merge
+ device-only/excluded; reset button; compact app bar buttons
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/fork/FORK_CHANGES.md               |  18 +--
+ .../data/sorted_timeline_queries.dart         |  54 +++++++-
+ .../data/sorted_timeline_sql.dart             |  82 +++++++++----
+ .../model/timeline_view_models.dart           |  31 ++---
+ .../providers/timeline_view_services.dart     |   2 +-
+ .../widgets/timeline_view_buttons.dart        | 116 +++++++++++-------
+ .../pages/local_timeline.page.dart            |   3 +
+ .../timeline_view/timeline_filter_test.dart   |  20 ++-
+ 8 files changed, 225 insertions(+), 101 deletions(-)
+
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index 311ff33..9638b80 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -331,15 +331,19 @@ Rules:
+ | `presentation/actions/restore.action.dart` | `reconcile()` after a restore |
+ | `services/foreground_upload.service.dart` | `forkOnUploaded` -> `PhotoStateService.onUploaded` |
+ | `domain/services/background_worker.service.dart` | `reconcile(foreground: false)` before the background backup |
+-| `presentation/widgets/images/thumbnail_tile.widget.dart` | excluded badge (`forkExcludedChecksumsProvider`) |
++| `presentation/widgets/images/thumbnail_tile.widget.dart` | excluded badge (`forkExcludedChecksumsProvider`) and trash badge |
++| `presentation/pages/local_timeline.page.dart` | `sqlSorted` / `filteredSql` for device screens |
+ 
+ ### Timeline filter, trash badge, smart delete round 2
+-- **Filter button** (Photos tab and cloud albums, next to group/sort): check boxes for synced, server only, device only, excluded
+-  and in trash (albums: synced, server only, in trash). Stored per screen in `fork.timeline_view.prefs` (`filter`). The default
+-  (everything except trash) keeps upstream's own query; any other combination uses the fork's SQL
+-  (`SortedTimelineSql`, now also able to sort by date taken). It reads the exclusion list from the settings row, so the
+-  grid refreshes when the list changes. Trashed photos carry a trash-can badge (`thumbnail_tile.widget.dart`) and are skipped
+-  by smart delete (they are not trashed twice).
++- **Filter button** (Photos tab, cloud albums and the device screens, next to group/sort): check boxes plus a "Reset to default"
++  button. Photos tab: synced, server only, device only (= waiting to upload *and* excluded, not told apart), in trash.
++  Cloud albums: synced, server only, in trash. Device screens: synced (has a server record, what the cloud badge shows) and
++  device only. Stored per screen in `fork.timeline_view.prefs` (`filter`). The default keeps upstream's own query; any other
++  combination uses the fork's SQL (`SortedTimelineSql`, which can also sort by date taken). Trashed photos carry a trash-can
++  badge (`thumbnail_tile.widget.dart`) and are skipped by smart delete.
++- **Device screens** (`local_timeline.page.dart` hook) now offer date taken and date modified, answered by
++  `SortedTimelineSql.deviceBuckets/deviceAssetOrder` (ids only, cached, pages hydrated; server links looked up per page).
++- The three view buttons are compact (34 wide) so the Immich logo in the app bar keeps its size.
+ - **Smart delete:** the icon follows the remembered choice for photos on both; "server only" trashes the server photos first,
+   so declining Android's prompt for a phone-only photo in the same selection no longer cancels it. The icon uses the same
+   size/box as the other action icons.
+diff --git a/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart b/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
+index 9015a7d..1b0bae8 100644
+--- a/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
++++ b/mobile/lib/fork/timeline_view/data/sorted_timeline_queries.dart
+@@ -1,3 +1,5 @@
++import 'dart:convert';
++
+ import 'package:drift/drift.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+ import 'package:immich_mobile/data/db/main/table/local/asset.dart';
+@@ -40,7 +42,6 @@ class TimelineViewSortedQueries {
+               _db.stackEntity,
+               _db.localAlbumAssetEntity,
+               _db.localAlbumEntity,
+-              _db.settingsEntity, // the exclusion list
+               _db.remoteExifEntity, // file-size order reads it
+             }),
+     );
+@@ -84,6 +85,30 @@ class TimelineViewSortedQueries {
+     );
+   }
+ 
++  /// A device album ([albumId]) or every device photo (null), by date taken or modified, optionally filtered by
++  /// whether the photo has a server record.
++  TimelineQuery device(String? albumId, TimelineSortField sort, {TimelineFilter filter = TimelineFilter.defaults}) {
++    final tables = <ResultSetImplementation>{
++      _db.localAssetEntity,
++      _db.localAlbumAssetEntity,
++      _db.remoteAssetEntity,
++      _db.authUserEntity,
++    };
++    final order = _AssetOrder(
++      load: () => _loadKeys(SortedTimelineSql.deviceAssetOrder(albumId, sort, filter), tables),
++    );
++    final buckets = SortedTimelineSql.deviceBuckets(albumId, sort, filter);
++    return (
++      bucketSource: () => _db
++          .customSelect(buckets.sql, variables: buckets.variables, readsFrom: tables)
++          .watch()
++          .map(_toBuckets)
++          .map(order.invalidateOn),
++      assetSource: (offset, count) => order.page(offset, count, (keys) => _hydrate(keys, linkServer: true)),
++      origin: TimelineOrigin.localAlbum,
++    );
++  }
++
+   Stream<List<Bucket>> _watchMainBuckets(List<String> userIds, TimelineSortField sort, TimelineFilter filter) {
+     if (userIds.isEmpty) {
+       return Stream.value(const <Bucket>[]);
+@@ -99,7 +124,6 @@ class TimelineViewSortedQueries {
+             _db.stackEntity,
+             _db.localAlbumAssetEntity,
+             _db.localAlbumEntity,
+-            _db.settingsEntity,
+             if (sort == TimelineSortField.size) _db.remoteExifEntity,
+           },
+         )
+@@ -147,7 +171,7 @@ class TimelineViewSortedQueries {
+ 
+   /// Loads the full assets for one page of keys, in the page's order. Runs in one transaction so every lookup sees
+   /// the same data.
+-  Future<List<BaseAsset>> _hydrate(List<_AssetKey> keys) {
++  Future<List<BaseAsset>> _hydrate(List<_AssetKey> keys, {bool linkServer = false}) {
+     if (keys.isEmpty) {
+       return Future.value(const <BaseAsset>[]);
+     }
+@@ -191,6 +215,28 @@ class TimelineViewSortedQueries {
+         }
+       }
+ 
++      // Device screens: link each phone photo to its server record (for the cloud badge and the actions).
++      final serverIdByChecksum = <String, String>{};
++      if (linkServer) {
++        final checksums = [
++          for (final row in localRows.values)
++            if (row.checksum != null) row.checksum!,
++        ];
++        if (checksums.isNotEmpty) {
++          final rows = await _db
++              .customSelect(
++                'SELECT checksum, id FROM remote_asset_entity WHERE checksum IN (SELECT value FROM json_each(?1)) '
++                'AND owner_id IN (SELECT id FROM auth_user_entity LIMIT 1)',
++                variables: [Variable.withString(jsonEncode(checksums))],
++                readsFrom: {_db.remoteAssetEntity, _db.authUserEntity},
++              )
++              .get();
++          for (final row in rows) {
++            serverIdByChecksum.putIfAbsent(row.read<String>('checksum'), () => row.read<String>('id'));
++          }
++        }
++      }
++
+       final assets = <BaseAsset>[];
+       for (final key in keys) {
+         if (key.isRemote) {
+@@ -201,7 +247,7 @@ class TimelineViewSortedQueries {
+         } else {
+           final row = localRows[key.id];
+           if (row != null) {
+-            assets.add(row.toDto());
++            assets.add(row.toDto(remoteId: row.checksum == null ? null : serverIdByChecksum[row.checksum]));
+           }
+         }
+       }
+diff --git a/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart b/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
+index cb2c62c..0d251e7 100644
+--- a/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
++++ b/mobile/lib/fork/timeline_view/data/sorted_timeline_sql.dart
+@@ -88,11 +88,6 @@ class SortedTimelineSql {
+   // A phone photo with the same checksum exists.
+   static const String _hasPhoneCopy = 'EXISTS (SELECT 1 FROM local_asset_entity lx WHERE lx.checksum = rae.checksum)';
+ 
+-  // Checksums on the "do not back up" list (a JSON row in the settings table, see backup_exclusions).
+-  static const String _excludedSet =
+-      r"(SELECT json_extract(j.value, '$.c') FROM settings s, json_each(s.value, '$.items') j "
+-      r"WHERE s.key = 'fork.backup_exclusions' AND json_extract(j.value, '$.c') IS NOT NULL)";
+-
+   /// The server-side states to show: live and on the phone too (synced), live and server only, and/or in the trash.
+   static String _remoteState(TimelineFilter filter) {
+     final parts = <String>[];
+@@ -106,25 +101,8 @@ class SortedTimelineSql {
+     return parts.isEmpty ? '0' : '(${parts.join(' OR ')})';
+   }
+ 
+-  /// Phone-only states to show: waiting to upload and/or excluded.
+-  static String _localState(TimelineFilter filter) {
+-    if (filter.deviceOnly && filter.excluded) {
+-      return '1';
+-    }
+-    if (filter.excluded) {
+-      return 'lae.checksum IN $_excludedSet';
+-    }
+-    if (filter.deviceOnly) {
+-      return '(lae.checksum IS NULL OR lae.checksum NOT IN $_excludedSet)';
+-    }
+-    return '0';
+-  }
+-
+-  // Local calendar day as YYYY-MM-DD. The COALESCE keeps a malformed timestamp from producing a NULL bucket.
+-  static String _day(String timestamp) => "COALESCE(date($timestamp, 'localtime'), '1970-01-01')";
+-
+-  // julianday() makes ordering independent of how drift happened to format the stored text timestamp.
+-  static String _order(String timestamp) => 'julianday($timestamp)';
++  /// Phone-only photos (waiting to upload or excluded from backup; the two are not told apart).
++  static String _localState(TimelineFilter filter) => filter.deviceOnly ? '1' : '0';
+ 
+   static String _inList(List<String> ids, List<Variable> variables) {
+     variables.addAll(ids.map(Variable.withString));
+@@ -261,4 +239,60 @@ WHERE ${_remoteState(filter)} AND raa.album_id = ?
+ ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.id $direction''';
+     return SqlStatement(sql, [Variable.withString(albumId)]);
+   }
++
++  // ---- Device screens ("On this device" albums and Recents) -------------------------------------------------------
++
++  // A server record of the signed-in user with the same checksum exists (what the cloud badge on a device photo shows).
++  static const String _hasServerRecord =
++      'EXISTS (SELECT 1 FROM remote_asset_entity r WHERE r.checksum = lae.checksum '
++      'AND r.owner_id IN (SELECT id FROM auth_user_entity LIMIT 1))';
++
++  static String _deviceTimestamp(TimelineSortField sort) =>
++      sort == TimelineSortField.modified ? 'lae.updated_at' : 'lae.created_at';
++
++  static String _deviceState(TimelineFilter filter) {
++    if (filter.synced && filter.deviceOnly) {
++      return '1';
++    }
++    if (filter.synced) {
++      return _hasServerRecord;
++    }
++    if (filter.deviceOnly) {
++      return 'NOT $_hasServerRecord';
++    }
++    return '0';
++  }
++
++  // [albumId] null = every photo on the device (Recents).
++  static String _deviceFrom(String? albumId, List<Variable> variables) {
++    if (albumId == null) {
++      return 'local_asset_entity lae';
++    }
++    variables.add(Variable.withString(albumId));
++    return 'local_asset_entity lae INNER JOIN local_album_asset_entity laa ON laa.asset_id = lae.id AND laa.album_id = ?';
++  }
++
++  /// Day buckets for a device album ([albumId]) or all device photos (null), by date taken or date modified.
++  static SqlStatement deviceBuckets(String? albumId, TimelineSortField sort, TimelineFilter filter) {
++    final variables = <Variable>[];
++    final from = _deviceFrom(albumId, variables);
++    final day = _day(_deviceTimestamp(sort));
++    return SqlStatement(
++      'SELECT COUNT(*) AS asset_count, $day AS bucket_date FROM $from WHERE ${_deviceState(filter)} '
++      'GROUP BY bucket_date ORDER BY bucket_date DESC',
++      variables,
++    );
++  }
++
++  /// Every photo key of a device screen in display order (same ordering contract as [mainAssetOrder]).
++  static SqlStatement deviceAssetOrder(String? albumId, TimelineSortField sort, TimelineFilter filter) {
++    final variables = <Variable>[];
++    final from = _deviceFrom(albumId, variables);
++    final timestamp = _deviceTimestamp(sort);
++    return SqlStatement(
++      "SELECT 'l' AS kind, lae.id AS id FROM $from WHERE ${_deviceState(filter)} "
++      'ORDER BY ${_day(timestamp)} DESC, ${_order(timestamp)} DESC, lae.id DESC',
++      variables,
++    );
++  }
+ }
+diff --git a/mobile/lib/fork/timeline_view/model/timeline_view_models.dart b/mobile/lib/fork/timeline_view/model/timeline_view_models.dart
+index f662fe9..50ca371 100644
+--- a/mobile/lib/fork/timeline_view/model/timeline_view_models.dart
++++ b/mobile/lib/fork/timeline_view/model/timeline_view_models.dart
+@@ -62,12 +62,15 @@ enum TimelineViewSurface {
+ extension TimelineViewSurfaceSorts on TimelineViewSurface {
+   /// The sort orders offered on this screen.
+   ///
+-  /// * Device screens (device albums, Recents): date taken only. Their photos have no upload date, no stored file size,
+-  ///   and re-sorting a whole 30,000-photo library in memory would be slow, so the sort button is hidden there.
++  /// * Device screens (device albums, Recents): date taken and date modified (answered by the database). Their photos
++  ///   have no upload date and no stored file size.
+   /// * Photos tab and cloud albums: everything, including file size (answered by the database, no photos loaded).
+   /// * Other server screens: the date orders.
+   Set<TimelineSortField> get allowedSorts => switch (this) {
+-    TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {TimelineSortField.taken},
++    TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {
++      TimelineSortField.taken,
++      TimelineSortField.modified,
++    },
+     TimelineViewSurface.main || TimelineViewSurface.album => const {
+       TimelineSortField.taken,
+       TimelineSortField.modified,
+@@ -82,34 +85,32 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
+ ///
+ /// - synced: on the server and on this phone
+ /// - serverOnly: on the server only
+-/// - deviceOnly: on this phone only, waiting to be backed up (Photos tab only)
+-/// - excluded: on this phone and on the "do not back up" list (Photos tab only)
+-/// - trashed: in the server trash
++/// - deviceOnly: on this phone only, i.e. waiting to be backed up or excluded from backup (Photos tab and device screens)
++/// - trashed: in the server trash (Photos tab and cloud albums)
++///
++/// On device screens "synced" means "has a server record" (what the cloud badge shows) and "device only" means it has none.
+ @immutable
+ class TimelineFilter {
+   final bool synced;
+   final bool serverOnly;
+   final bool deviceOnly;
+-  final bool excluded;
+   final bool trashed;
+ 
+   const TimelineFilter({
+     this.synced = true,
+     this.serverOnly = true,
+     this.deviceOnly = true,
+-    this.excluded = true,
+     this.trashed = false,
+   });
+ 
+   /// What the app showed before filters existed (trashed photos hidden).
+   static const TimelineFilter defaults = TimelineFilter();
+ 
+-  TimelineFilter copyWith({bool? synced, bool? serverOnly, bool? deviceOnly, bool? excluded, bool? trashed}) =>
++  TimelineFilter copyWith({bool? synced, bool? serverOnly, bool? deviceOnly, bool? trashed}) =>
+       TimelineFilter(
+         synced: synced ?? this.synced,
+         serverOnly: serverOnly ?? this.serverOnly,
+         deviceOnly: deviceOnly ?? this.deviceOnly,
+-        excluded: excluded ?? this.excluded,
+         trashed: trashed ?? this.trashed,
+       );
+ 
+@@ -117,7 +118,6 @@ class TimelineFilter {
+     'synced': synced,
+     'serverOnly': serverOnly,
+     'deviceOnly': deviceOnly,
+-    'excluded': excluded,
+     'trashed': trashed,
+   };
+ 
+@@ -130,7 +130,6 @@ class TimelineFilter {
+       synced: read('synced', defaults.synced),
+       serverOnly: read('serverOnly', defaults.serverOnly),
+       deviceOnly: read('deviceOnly', defaults.deviceOnly),
+-      excluded: read('excluded', defaults.excluded),
+       trashed: read('trashed', defaults.trashed),
+     );
+   }
+@@ -142,16 +141,18 @@ class TimelineFilter {
+           other.synced == synced &&
+           other.serverOnly == serverOnly &&
+           other.deviceOnly == deviceOnly &&
+-          other.excluded == excluded &&
+           other.trashed == trashed);
+ 
+   @override
+-  int get hashCode => Object.hash(synced, serverOnly, deviceOnly, excluded, trashed);
++  int get hashCode => Object.hash(synced, serverOnly, deviceOnly, trashed);
+ }
+ 
+ extension TimelineViewSurfaceFilter on TimelineViewSurface {
+   /// Screens that have the filter button.
+-  bool get hasFilter => this == TimelineViewSurface.main || this == TimelineViewSurface.album;
++  bool get hasFilter => this == TimelineViewSurface.main || this == TimelineViewSurface.album || isDeviceScreen;
++
++  /// "On this device" album screens and Recents.
++  bool get isDeviceScreen => this == TimelineViewSurface.localAlbum || this == TimelineViewSurface.recents;
+ }
+ 
+ /// Grouping + sort choice for a single screen.
+diff --git a/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart b/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart
+index dfe2393..b1b42c1 100644
+--- a/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart
++++ b/mobile/lib/fork/timeline_view/providers/timeline_view_services.dart
+@@ -57,7 +57,7 @@ TimelineService createTimelineViewService(
+ 
+   final db = ref.watch(driftProvider);
+   final upstream = upstreamQuery(db.timelineRepository, GroupAssetsBy.day);
+-  // FORK(photo-state): a non-default filter (trashed / excluded / ...) needs the fork's own SQL, whatever the sort.
++  // FORK(photo-state): a non-default filter (trashed / device only / ...) needs the fork's own SQL, whatever the sort.
+   final filtered = filteredSql != null && prefs.filter != TimelineFilter.defaults
+       ? filteredSql(TimelineViewSortedQueries(db), prefs.sort, prefs.filter)
+       : null;
+diff --git a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+index f3b7c04..3c42e27 100644
+--- a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
++++ b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+@@ -80,12 +80,20 @@ class TimelineViewButtons extends ConsumerWidget {
+       ];
+     }
+ 
++    // Compact buttons (34 wide instead of 48): three of them plus upstream's own actions otherwise squeeze the logo
++    // in the photos tab's app bar.
++    Widget compact(IconData icon) => SizedBox(
++      width: _buttonWidth,
++      height: 40,
++      child: Icon(icon, size: 22, color: iconColor, shadows: iconShadows),
++    );
++
+     return Row(
+       mainAxisSize: MainAxisSize.min,
+       children: [
+         PopupMenuButton<TimelineGrouping>(
+           tooltip: 'Group photos',
+-          icon: Icon(Icons.calendar_view_month_outlined, color: iconColor, shadows: iconShadows),
++          padding: EdgeInsets.zero,
+           onSelected: (grouping) => notifier.setGrouping(surface, grouping),
+           itemBuilder: (context) => [
+             PopupMenuItem<TimelineGrouping>(
+@@ -100,34 +108,37 @@ class TimelineViewButtons extends ConsumerWidget {
+                 child: Text(_groupingLabels[grouping]!),
+               ),
+           ],
++          child: compact(Icons.calendar_view_month_outlined),
+         ),
+-        // Screens with a single sort order (device albums, Recents) have nothing to choose, so no button.
++        // Screens with a single sort order have nothing to choose, so no button.
+         if (surface.allowedSorts.length > 1)
+           PopupMenuButton<TimelineSortField>(
+-          tooltip: 'Sort photos',
+-          icon: Icon(Icons.sort_rounded, color: iconColor, shadows: iconShadows),
+-          onSelected: (sort) => notifier.setSort(surface, sort),
+-          itemBuilder: (context) => [
+-            const PopupMenuItem<TimelineSortField>(enabled: false, child: Text('Sort by')),
+-            for (final sort in TimelineSortField.values.where(surface.allowedSorts.contains))
+-              CheckedPopupMenuItem<TimelineSortField>(
+-                value: sort,
+-                checked: sort == prefs.sort,
+-                child: Text(_sortLabels[sort]!),
+-              ),
+-          ],
+-        ),
++            tooltip: 'Sort photos',
++            padding: EdgeInsets.zero,
++            onSelected: (sort) => notifier.setSort(surface, sort),
++            itemBuilder: (context) => [
++              const PopupMenuItem<TimelineSortField>(enabled: false, child: Text('Sort by')),
++              for (final sort in TimelineSortField.values.where(surface.allowedSorts.contains))
++                CheckedPopupMenuItem<TimelineSortField>(
++                  value: sort,
++                  checked: sort == prefs.sort,
++                  child: Text(_sortLabels[sort]!),
++                ),
++            ],
++            child: compact(Icons.sort_rounded),
++          ),
+         if (surface.hasFilter)
+-          IconButton(
+-            tooltip: 'Filter photos',
+-            icon: Icon(
+-              prefs.filter == TimelineFilter.defaults ? Icons.filter_list_rounded : Icons.filter_alt_rounded,
+-              color: iconColor,
+-              shadows: iconShadows,
+-            ),
+-            onPressed: () => showModalBottomSheet<void>(
+-              context: context,
+-              builder: (_) => _FilterSheet(surface: surface),
++          Tooltip(
++            message: 'Filter photos',
++            child: InkResponse(
++              radius: 22,
++              onTap: () => showModalBottomSheet<void>(
++                context: context,
++                builder: (_) => _FilterSheet(surface: surface),
++              ),
++              child: compact(
++                prefs.filter == TimelineFilter.defaults ? Icons.filter_list_rounded : Icons.filter_alt_rounded,
++              ),
+             ),
+           ),
+       ],
+@@ -135,6 +146,8 @@ class TimelineViewButtons extends ConsumerWidget {
+   }
+ }
+ 
++const double _buttonWidth = 34;
++
+ /// Check boxes for the kinds of photos to show. Changes apply immediately.
+ class _FilterSheet extends ConsumerWidget {
+   final TimelineViewSurface surface;
+@@ -149,7 +162,6 @@ class _FilterSheet extends ConsumerWidget {
+       ),
+     );
+     final notifier = ref.read(timelineViewPrefsProvider.notifier);
+-    final photosTab = surface == TimelineViewSurface.main;
+ 
+     Widget option(String title, String subtitle, bool value, TimelineFilter Function(bool) change) => CheckboxListTile(
+       value: value,
+@@ -158,6 +170,32 @@ class _FilterSheet extends ConsumerWidget {
+       onChanged: (v) => notifier.setFilter(surface, change(v ?? false)),
+     );
+ 
++    final List<Widget> options;
++    if (surface.isDeviceScreen) {
++      options = [
++        option('Synced', 'Also on the server', filter.synced, (v) => filter.copyWith(synced: v)),
++        option(
++          'Device only',
++          'Not on the server: waiting to be backed up, or excluded',
++          filter.deviceOnly,
++          (v) => filter.copyWith(deviceOnly: v),
++        ),
++      ];
++    } else {
++      options = [
++        option('Synced', 'On the server and on this phone', filter.synced, (v) => filter.copyWith(synced: v)),
++        option('Server only', 'On the server, not on this phone', filter.serverOnly, (v) => filter.copyWith(serverOnly: v)),
++        if (surface == TimelineViewSurface.main)
++          option(
++            'Device only',
++            'On this phone, not on the server: waiting to be backed up, or excluded',
++            filter.deviceOnly,
++            (v) => filter.copyWith(deviceOnly: v),
++          ),
++        option('In trash', 'Deleted on the server, shown with a trash icon', filter.trashed, (v) => filter.copyWith(trashed: v)),
++      ];
++    }
++
+     return SafeArea(
+       child: SingleChildScrollView(
+         child: Column(
+@@ -167,26 +205,14 @@ class _FilterSheet extends ConsumerWidget {
+               padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+               child: Text('Show photos that are', style: TextStyle(fontWeight: FontWeight.w600)),
+             ),
+-            option('Synced', 'On the server and on this phone', filter.synced, (v) => filter.copyWith(synced: v)),
+-            option('Server only', 'On the server, not on this phone', filter.serverOnly, (v) => filter.copyWith(serverOnly: v)),
+-            if (photosTab) ...[
+-              option(
+-                'Device only',
+-                'On this phone, waiting to be backed up',
+-                filter.deviceOnly,
+-                (v) => filter.copyWith(deviceOnly: v),
+-              ),
+-              option(
+-                'Excluded',
+-                'On this phone, kept out of backup on purpose',
+-                filter.excluded,
+-                (v) => filter.copyWith(excluded: v),
++            ...options,
++            Padding(
++              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
++              child: OutlinedButton(
++                onPressed: filter == TimelineFilter.defaults ? null : () => notifier.setFilter(surface, TimelineFilter.defaults),
++                child: const Text('Reset to default'),
+               ),
+-            ],
+-            option('In trash', 'Deleted on the server, shown with a trash icon', filter.trashed, (v) => filter.copyWith(trashed: v)),
+-            if (filter != TimelineFilter.defaults)
+-              TextButton(onPressed: () => notifier.setFilter(surface, TimelineFilter.defaults), child: const Text('Reset')),
+-            const SizedBox(height: 8),
++            ),
+           ],
+         ),
+       ),
+diff --git a/mobile/lib/presentation/pages/local_timeline.page.dart b/mobile/lib/presentation/pages/local_timeline.page.dart
+index 29b64de..ce3bb56 100644
+--- a/mobile/lib/presentation/pages/local_timeline.page.dart
++++ b/mobile/lib/presentation/pages/local_timeline.page.dart
+@@ -27,6 +27,9 @@ class LocalTimelinePage extends StatelessWidget {
+             ref,
+             isRecents ? TimelineViewSurface.recents : TimelineViewSurface.localAlbum,
+             (repo, by) => isRecents ? RecentsTimelineQuery(repo.attachedDatabase).query : repo.localAlbum(album.id, by),
++            // FORK(photo-state): date modified and the synced / device-only filter are answered by the fork's SQL
++            sqlSorted: (queries, sort) => queries.device(isRecents ? null : album.id, sort),
++            filteredSql: (queries, sort, filter) => queries.device(isRecents ? null : album.id, sort, filter: filter),
+           ); // FORK(timeline-view)
+           ref.onDispose(timelineService.dispose);
+           return timelineService;
+diff --git a/mobile/test/fork/timeline_view/timeline_filter_test.dart b/mobile/test/fork/timeline_view/timeline_filter_test.dart
+index 5aa5452..16c5fe0 100644
+--- a/mobile/test/fork/timeline_view/timeline_filter_test.dart
++++ b/mobile/test/fork/timeline_view/timeline_filter_test.dart
+@@ -4,7 +4,7 @@ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart
+ 
+ void main() {
+   test('filter round trips and tolerates garbage', () {
+-    const f = TimelineFilter(synced: false, trashed: true, excluded: false);
++    const f = TimelineFilter(synced: false, trashed: true, deviceOnly: false);
+     expect(TimelineFilter.fromJson(f.toJson()), f);
+     expect(TimelineFilter.fromJson(null), TimelineFilter.defaults);
+     expect(TimelineFilter.fromJson({'synced': 'yes'}), TimelineFilter.defaults);
+@@ -31,13 +31,13 @@ void main() {
+       expect(main(const TimelineFilter(trashed: true)), contains('rae.deleted_at IS NOT NULL'));
+     });
+ 
+-    test('excluded / device only use the exclusion list', () {
+-      expect(main(const TimelineFilter(excluded: false)), contains('NOT IN'));
+-      expect(main(const TimelineFilter(deviceOnly: false)), contains('fork.backup_exclusions'));
++    test('device only covers waiting and excluded alike: no exclusion lookup', () {
++      expect(main(const TimelineFilter(deviceOnly: false)), contains('0\nAND NOT EXISTS'));
++      expect(main(TimelineFilter.defaults), isNot(contains('fork.backup_exclusions')));
+     });
+ 
+     test('nothing selected shows nothing', () {
+-      final sql = main(const TimelineFilter(synced: false, serverOnly: false, deviceOnly: false, excluded: false));
++      final sql = main(const TimelineFilter(synced: false, serverOnly: false, deviceOnly: false));
+       expect(sql, contains('0\nAND'));
+     });
+ 
+@@ -45,6 +45,16 @@ void main() {
+       expect(main(const TimelineFilter(trashed: true)), contains('rae.group_date AS sort_day'));
+     });
+ 
++    test('device screens', () {
++      final both = SortedTimelineSql.deviceAssetOrder('a', TimelineSortField.modified, TimelineFilter.defaults).sql;
++      expect(both, contains('WHERE 1 ORDER BY'));
++      expect(both, contains('lae.updated_at'));
++      final synced = SortedTimelineSql.deviceBuckets(null, TimelineSortField.taken, const TimelineFilter(deviceOnly: false)).sql;
++      expect(synced, contains('WHERE EXISTS'));
++      final device = SortedTimelineSql.deviceBuckets(null, TimelineSortField.taken, const TimelineFilter(synced: false)).sql;
++      expect(device, contains('WHERE NOT EXISTS'));
++    });
++
+     test('album trashed', () {
+       final sql = SortedTimelineSql.albumAssetOrder('a', TimelineSortField.taken, ascending: false, filter: const TimelineFilter(trashed: true)).sql;
+       expect(sql, contains('rae.deleted_at IS NOT NULL'));
+-- 
+2.43.0
+
