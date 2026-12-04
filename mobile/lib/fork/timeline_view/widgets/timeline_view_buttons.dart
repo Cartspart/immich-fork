@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
@@ -16,11 +18,27 @@ const Map<TimelineGrouping, String> _groupingLabels = {
 };
 
 const Map<TimelineSortField, String> _sortLabels = {
-  TimelineSortField.taken: 'Date taken',
-  TimelineSortField.modified: 'Date modified',
-  TimelineSortField.added: 'Date added to Immich',
+  TimelineSortField.taken: 'Date taken (newest first)',
+  TimelineSortField.takenOldest: 'Date taken (oldest first)',
+  TimelineSortField.modified: 'Date modified (newest first)',
+  TimelineSortField.modifiedOldest: 'Date modified (oldest first)',
+  TimelineSortField.added: 'Date added to Immich (newest first)',
+  TimelineSortField.addedOldest: 'Date added to Immich (oldest first)',
   TimelineSortField.size: 'File size (largest first)',
+  TimelineSortField.sizeSmallest: 'File size (smallest first)',
 };
+
+// The order the sort choices are listed in (pairs of newest/oldest).
+const List<TimelineSortField> _sortOrder = [
+  TimelineSortField.taken,
+  TimelineSortField.takenOldest,
+  TimelineSortField.modified,
+  TimelineSortField.modifiedOldest,
+  TimelineSortField.added,
+  TimelineSortField.addedOldest,
+  TimelineSortField.size,
+  TimelineSortField.sizeSmallest,
+];
 
 /// App bar for the photos tab: upstream's default bar plus the two view buttons.
 ///
@@ -94,107 +112,182 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
     final hasSort = surface.allowedSorts.length > 1;
     final filterActive = prefs.filter != TimelineFilter.defaults;
 
-    // Second step: the same group / sort lists as before, opened just under the View button.
-    Future<void> showChoice<T>({
-      required String title,
-      required List<T> values,
-      required T current,
-      required String Function(T) label,
-      required bool Function(T) enabled,
-      required void Function(T) onPick,
-    }) async {
-      final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
-      final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
-      if (box == null || overlay == null || !context.mounted) {
-        return;
-      }
-      final topLeft = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
-      final bottomRight = box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay);
-      final picked = await showMenu<T>(
-        context: context,
-        position: RelativeRect.fromRect(Rect.fromPoints(topLeft, bottomRight), Offset.zero & overlay.size),
-        items: [
-          PopupMenuItem<T>(enabled: false, child: Text(title)),
-          for (final value in values)
-            CheckedPopupMenuItem<T>(
-              enabled: enabled(value),
-              value: value,
-              checked: value == current,
-              child: Text(label(value)),
-            ),
-        ],
-      );
-      if (picked != null) {
-        onPick(picked);
-      }
+    void openSheet(Widget Function(BuildContext) builder) {
+      showModalBottomSheet<void>(context: context, builder: builder);
     }
 
-    // One button instead of three, so the app bar keeps its room (and the logo its size).
-    return PopupMenuButton<_ViewOption>(
-      key: _buttonKey,
-      tooltip: 'View options',
-      position: PopupMenuPosition.under,
-      icon: Icon(Icons.tune_rounded, color: iconColor, shadows: iconShadows),
-      onSelected: (option) {
-        switch (option) {
-          case _ViewOption.group:
-            showChoice<TimelineGrouping>(
-              title: prefs.sort == TimelineSortField.size ? 'Group by (off while sorting by size)' : 'Group by',
-              values: TimelineGrouping.values,
-              current: prefs.grouping,
-              label: (g) => _groupingLabels[g]!,
-              enabled: (_) => prefs.sort != TimelineSortField.size,
-              onPick: (g) => notifier.setGrouping(surface, g),
-            );
-          case _ViewOption.sort:
-            showChoice<TimelineSortField>(
+    final entries = <_MenuEntry>[
+      if (hasSort)
+        _MenuEntry(
+          Icons.sort_rounded,
+          'Sort',
+          () => openSheet(
+            (_) => _ChoiceSheet<TimelineSortField>(
               title: 'Sort by',
-              values: TimelineSortField.values.where(surface.allowedSorts.contains).toList(),
+              values: _sortOrder.where(surface.allowedSorts.contains).toList(),
               current: prefs.sort,
               label: (f) => _sortLabels[f]!,
-              enabled: (_) => true,
               onPick: (f) => notifier.setSort(surface, f),
-            );
-          case _ViewOption.filter:
-            showModalBottomSheet<void>(context: context, builder: (_) => _FilterSheet(surface: surface));
-        }
-      },
-      itemBuilder: (context) => [
-        const PopupMenuItem<_ViewOption>(
-          value: _ViewOption.group,
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.calendar_view_month_outlined),
-            title: Text('Group'),
+            ),
           ),
         ),
-        if (hasSort)
-          const PopupMenuItem<_ViewOption>(
-            value: _ViewOption.sort,
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.sort_rounded),
-              title: Text('Sort'),
-            ),
+      if (surface.hasFilter)
+        _MenuEntry(
+          Icons.filter_alt_outlined,
+          filterActive ? 'Filter (on)' : 'Filter',
+          () => openSheet((_) => _FilterSheet(surface: surface)),
+        ),
+      _MenuEntry(
+        Icons.calendar_view_month_outlined,
+        'Group',
+        () => openSheet(
+          (_) => _ChoiceSheet<TimelineGrouping>(
+            title: prefs.sort.isSize ? 'Group by (off while sorting by size)' : 'Group by',
+            values: TimelineGrouping.values,
+            current: prefs.grouping,
+            label: (g) => _groupingLabels[g]!,
+            enabled: !prefs.sort.isSize,
+            onPick: (g) => notifier.setGrouping(surface, g),
           ),
-        if (surface.hasFilter)
-          PopupMenuItem<_ViewOption>(
-            value: _ViewOption.filter,
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.filter_alt_outlined),
-              title: Text(filterActive ? 'Filter (on)' : 'Filter'),
-            ),
-          ),
-      ],
+        ),
+      ),
+    ];
+
+    // One button instead of three, so the app bar keeps its room (and the logo its size).
+    return IconButton(
+      key: _buttonKey,
+      tooltip: 'View options',
+      icon: Icon(Icons.tune_rounded, color: iconColor, shadows: iconShadows),
+      onPressed: () => _showViewMenu(context, _buttonKey, entries),
     );
   }
 }
 
-enum _ViewOption { group, sort, filter }
+class _MenuEntry {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _MenuEntry(this.icon, this.label, this.onTap);
+}
+
+/// A small menu under [anchorKey] that closes the moment a finger touches anywhere else (not when it is lifted, as a
+/// normal popup does), while that touch still goes through to what is underneath, so starting to scroll the photos
+/// dismisses it and scrolls at once.
+void _showViewMenu(BuildContext context, GlobalKey anchorKey, List<_MenuEntry> entries) {
+  final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+  final overlay = Overlay.of(context, rootOverlay: true);
+  final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+  if (box == null || overlayBox == null) {
+    return;
+  }
+  final anchor = box.localToGlobal(Offset.zero, ancestor: overlayBox) & box.size;
+  final theme = Theme.of(context);
+
+  late final OverlayEntry entry;
+  var closed = false;
+  void close() {
+    if (!closed) {
+      closed = true;
+      entry.remove();
+    }
+  }
+
+  entry = OverlayEntry(
+    builder: (_) => Stack(
+      children: [
+        // Translucent: it sees the touch, then lets it carry on to the screen below.
+        Positioned.fill(child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => close())),
+        Positioned(
+          top: anchor.bottom,
+          right: max(8.0, overlayBox.size.width - anchor.right),
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            child: Material(
+              elevation: 4,
+              color: theme.colorScheme.surfaceContainer,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: IntrinsicWidth(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final e in entries)
+                      InkWell(
+                        onTap: () {
+                          close();
+                          e.onTap();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          child: Row(
+                            children: [
+                              Icon(e.icon, size: 22),
+                              const SizedBox(width: 14),
+                              Text(e.label, style: theme.textTheme.bodyLarge),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+  overlay.insert(entry);
+}
+
+/// A single-choice list in a bottom sheet. Picking an option applies it and closes the sheet.
+class _ChoiceSheet<T> extends StatelessWidget {
+  final String title;
+  final List<T> values;
+  final T current;
+  final String Function(T) label;
+  final bool enabled;
+  final void Function(T) onPick;
+
+  const _ChoiceSheet({
+    required this.title,
+    required this.values,
+    required this.current,
+    required this.label,
+    required this.onPick,
+    this.enabled = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            for (final value in values)
+              ListTile(
+                enabled: enabled,
+                title: Text(label(value)),
+                trailing: value == current ? const Icon(Icons.check_rounded) : null,
+                onTap: () {
+                  onPick(value);
+                  Navigator.of(context).pop();
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Check boxes for the kinds of photos to show. Changes apply immediately.
 class _FilterSheet extends ConsumerWidget {

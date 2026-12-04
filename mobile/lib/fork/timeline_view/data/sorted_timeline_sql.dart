@@ -56,8 +56,9 @@ class SortedTimelineSql {
 
   // Size order has no days: every asset shares one constant "day" (a single bucket) and is ordered by size alone.
   static const String _sizeDay = "'1970-01-01'";
-  static const String _remoteSizeOrder = 'COALESCE(ex.file_size, -1)';
-  static const String _localSizeOrder = '-1'; // device-only photos have no known size: last
+  // Unknown sizes (device-only photos) always come last, whichever way the order runs.
+  static String _remoteSizeOrder(bool asc) => asc ? 'COALESCE(ex.file_size, 9223372036854775807)' : 'COALESCE(ex.file_size, -1)';
+  static String _localSizeOrder(bool asc) => asc ? '9223372036854775807' : '-1';
   static const String _sizeJoin = 'LEFT JOIN remote_exif_entity ex ON ex.asset_id = rae.id';
 
   // Date taken (used when a filter is active, since upstream's query cannot filter): the stored `group_date` day and
@@ -74,13 +75,13 @@ class SortedTimelineSql {
       : _isTaken(sort)
       ? 'lae.group_date'
       : _day(_localTimestamp(sort));
-  static String _remoteOrder(TimelineSortField sort) => _isSize(sort)
-      ? _remoteSizeOrder
+  static String _remoteOrder(TimelineSortField sort, bool asc) => _isSize(sort)
+      ? _remoteSizeOrder(asc)
       : _isTaken(sort)
       ? _order('rae.created_at')
       : _order(_remoteTimestamp(sort));
-  static String _localOrder(TimelineSortField sort) => _isSize(sort)
-      ? _localSizeOrder
+  static String _localOrder(TimelineSortField sort, bool asc) => _isSize(sort)
+      ? _localSizeOrder(asc)
       : _isTaken(sort)
       ? _order('lae.created_at')
       : _order(_localTimestamp(sort));
@@ -145,9 +146,11 @@ AND lae.group_date IS NOT NULL''';
   /// Day buckets (`asset_count`, `bucket_date`) for the main timeline, newest first.
   static SqlStatement mainBuckets(
     List<String> userIds,
-    TimelineSortField sort, [
+    TimelineSortField sortChoice, [
     TimelineFilter filter = TimelineFilter.defaults,
   ]) {
+    final sort = sortChoice.field;
+    final dir = sortChoice.ascending ? 'ASC' : 'DESC';
     final variables = <Variable>[];
     final remoteFilter = _remoteMainFilter(userIds, variables, filter);
     final localFilter = _localMainFilter(userIds, variables, filter);
@@ -165,7 +168,7 @@ FROM (
   WHERE $localFilter
 )
 GROUP BY sort_day
-ORDER BY sort_day DESC''';
+ORDER BY sort_day $dir''';
     return SqlStatement(sql, variables);
   }
 
@@ -175,9 +178,12 @@ ORDER BY sort_day DESC''';
   /// avoids re-sorting the entire library for every page request, which a LIMIT/OFFSET query would do.
   static SqlStatement mainAssetOrder(
     List<String> userIds,
-    TimelineSortField sort, [
+    TimelineSortField sortChoice, [
     TimelineFilter filter = TimelineFilter.defaults,
   ]) {
+    final sort = sortChoice.field;
+    final asc = sortChoice.ascending;
+    final dir = asc ? 'ASC' : 'DESC';
     final variables = <Variable>[];
     final remoteFilter = _remoteMainFilter(userIds, variables, filter);
     final localFilter = _localMainFilter(userIds, variables, filter);
@@ -189,7 +195,7 @@ FROM (
     'r' AS kind,
     rae.id AS id,
     ${_remoteDay(sort)} AS sort_day,
-    ${_remoteOrder(sort)} AS sort_ts
+    ${_remoteOrder(sort, asc)} AS sort_ts
   FROM remote_asset_entity rae
   ${_isSize(sort) ? _sizeJoin : ''}
   LEFT JOIN stack_entity se ON rae.stack_id = se.id
@@ -199,22 +205,24 @@ FROM (
     'l' AS kind,
     lae.id AS id,
     ${_localDay(sort)} AS sort_day,
-    ${_localOrder(sort)} AS sort_ts
+    ${_localOrder(sort, asc)} AS sort_ts
   FROM local_asset_entity lae
   WHERE $localFilter
 )
-ORDER BY sort_day DESC, sort_ts DESC, id DESC''';
+ORDER BY sort_day $dir, sort_ts $dir, id $dir''';
     return SqlStatement(sql, variables);
   }
 
   /// Day buckets for a remote album. [ascending] follows the album's own order setting.
   static SqlStatement albumBuckets(
     String albumId,
-    TimelineSortField sort, {
+    TimelineSortField sortChoice, {
     required bool ascending,
     TimelineFilter filter = TimelineFilter.defaults,
   }) {
-    final direction = ascending ? 'ASC' : 'DESC';
+    final sort = sortChoice.field;
+    // The album's own order setting applies to the newest-first sorts; "oldest/smallest first" always runs ascending.
+    final direction = ascending || sortChoice.ascending ? 'ASC' : 'DESC';
     final sql =
         '''
 SELECT COUNT(*) AS asset_count, ${_remoteDay(sort)} AS bucket_date
@@ -229,12 +237,15 @@ ORDER BY bucket_date $direction''';
   /// Every asset key of a remote album in the same order as [albumBuckets] (see [mainAssetOrder] for why it is whole).
   static SqlStatement albumAssetOrder(
     String albumId,
-    TimelineSortField sort, {
+    TimelineSortField sortChoice, {
     required bool ascending,
     TimelineFilter filter = TimelineFilter.defaults,
   }) {
-    // File size is always largest first, whatever the album's own date order is.
-    final direction = ascending && !_isSize(sort) ? 'ASC' : 'DESC';
+    final sort = sortChoice.field;
+    // File size follows the chosen direction only (not the album's date order); dates follow either.
+    final direction = _isSize(sort)
+        ? (sortChoice.ascending ? 'ASC' : 'DESC')
+        : (ascending || sortChoice.ascending ? 'ASC' : 'DESC');
     final sql =
         '''
 SELECT 'r' AS kind, rae.id AS id
@@ -242,7 +253,7 @@ FROM remote_asset_entity rae
 ${_isSize(sort) ? _sizeJoin : ''}
 INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
 WHERE ${_remoteState(filter)} AND raa.album_id = ?
-ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.id $direction''';
+ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort, direction == 'ASC')} $direction, rae.id $direction''';
     return SqlStatement(sql, [Variable.withString(albumId)]);
   }
 
@@ -254,7 +265,7 @@ ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.i
       'AND r.owner_id IN (SELECT id FROM auth_user_entity LIMIT 1))';
 
   static String _deviceTimestamp(TimelineSortField sort) =>
-      sort == TimelineSortField.modified ? 'lae.updated_at' : 'lae.created_at';
+      sort.field == TimelineSortField.modified ? 'lae.updated_at' : 'lae.created_at';
 
   static String _deviceState(TimelineFilter filter) {
     if (filter.synced && filter.deviceOnly) {
@@ -285,7 +296,7 @@ ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.i
     final day = _day(_deviceTimestamp(sort));
     return SqlStatement(
       'SELECT COUNT(*) AS asset_count, $day AS bucket_date FROM $from WHERE ${_deviceState(filter)} '
-      'GROUP BY bucket_date ORDER BY bucket_date DESC',
+      'GROUP BY bucket_date ORDER BY bucket_date ${sort.ascending ? 'ASC' : 'DESC'}',
       variables,
     );
   }
@@ -295,9 +306,10 @@ ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.i
     final variables = <Variable>[];
     final from = _deviceFrom(albumId, variables);
     final timestamp = _deviceTimestamp(sort);
+    final dir = sort.ascending ? 'ASC' : 'DESC';
     return SqlStatement(
       "SELECT 'l' AS kind, lae.id AS id FROM $from WHERE ${_deviceState(filter)} "
-      'ORDER BY ${_day(timestamp)} DESC, ${_order(timestamp)} DESC, lae.id DESC',
+      'ORDER BY ${_day(timestamp)} $dir, ${_order(timestamp)} $dir, lae.id $dir',
       variables,
     );
   }

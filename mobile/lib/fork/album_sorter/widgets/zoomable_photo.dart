@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/gestures.dart' show VelocityTracker;
@@ -20,7 +21,21 @@ class ZoomablePhoto extends StatefulWidget {
   /// Zoom resets once this turns false (the photo is no longer the current one).
   final bool active;
 
-  const ZoomablePhoto({super.key, required this.child, required this.pager, required this.active});
+  /// Called after a single tap at normal size (once it is clear it is not the first half of a double tap).
+  final VoidCallback? onTap;
+
+  /// For content that handles its own touches (a playing video): no zooming and no tap handling here, and the
+  /// carousel only moves when the drag starts on the very edge of the frame.
+  final bool edgeOnly;
+
+  const ZoomablePhoto({
+    super.key,
+    required this.child,
+    required this.pager,
+    required this.active,
+    this.onTap,
+    this.edgeOnly = false,
+  });
 
   @override
   State<ZoomablePhoto> createState() => _ZoomablePhotoState();
@@ -50,6 +65,7 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
   bool _moved = false;
   bool _multi = false;
   DateTime? _lastTapAt;
+  Timer? _tapTimer;
   Offset _lastTapPos = Offset.zero;
 
   double _animFromScale = 1;
@@ -83,6 +99,7 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
 
   @override
   void dispose() {
+    _tapTimer?.cancel();
     _anim.dispose();
     super.dispose();
   }
@@ -118,8 +135,12 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
       _moved = false;
       _multi = false;
       _pageDx = 0;
-      _mode = _scale > 1.02 && widget.active && !_nearEdge(e.localPosition) ? _Mode.pan : _Mode.page;
-    } else if (_pointers.length == 2 && widget.active) {
+      if (widget.edgeOnly) {
+        _mode = _nearEdge(e.localPosition) ? _Mode.page : _Mode.none;
+      } else {
+        _mode = _scale > 1.02 && widget.active && !_nearEdge(e.localPosition) ? _Mode.pan : _Mode.page;
+      }
+    } else if (_pointers.length == 2 && widget.active && !widget.edgeOnly) {
       if (_mode == _Mode.page) {
         _glideBack();
       }
@@ -142,7 +163,7 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
       _moved = true;
     }
     _velocity?.addPosition(e.timeStamp, e.position);
-    if (_pointers.length >= 2 && widget.active) {
+    if (_pointers.length >= 2 && widget.active && !widget.edgeOnly) {
       final pts = _pointers.values.toList();
       final scale = (_pinchStartScale * (pts[0] - pts[1]).distance / _pinchStartDist).clamp(1.0, _maxScale);
       final focal = (pts[0] + pts[1]) / 2;
@@ -177,7 +198,7 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     if (_multi && _scale < 1.08) {
       _animateTo(1, Offset.zero);
     }
-    if (e is PointerUpEvent && wasSingle && !_multi && !_moved && DateTime.now().difference(_downAt).inMilliseconds < 300) {
+    if (!widget.edgeOnly && e is PointerUpEvent && wasSingle && !_multi && !_moved && DateTime.now().difference(_downAt).inMilliseconds < 300) {
       _tap(e.localPosition);
     }
   }
@@ -187,6 +208,7 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     final last = _lastTapAt;
     if (last != null && now.difference(last).inMilliseconds < 320 && (p - _lastTapPos).distance < 48) {
       _lastTapAt = null;
+      _tapTimer?.cancel();
       if (_scale > 1.02) {
         _animateTo(1, Offset.zero);
       } else {
@@ -196,6 +218,16 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     } else {
       _lastTapAt = now;
       _lastTapPos = p;
+      // A single tap (at normal size) fires once the double-tap window has passed.
+      _tapTimer?.cancel();
+      if (widget.onTap != null && _scale <= 1.02) {
+        _tapTimer = Timer(const Duration(milliseconds: 330), () {
+          if (mounted && _lastTapAt == now && _scale <= 1.02) {
+            _lastTapAt = null;
+            widget.onTap?.call();
+          }
+        });
+      }
     }
   }
 

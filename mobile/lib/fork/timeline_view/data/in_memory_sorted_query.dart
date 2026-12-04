@@ -25,13 +25,12 @@ class InMemorySortedQuery {
   TimelineQuery get query => (assetSource: _assets, bucketSource: _buckets, origin: base.origin);
 
   /// The date an asset is sorted and bucketed by.
-  static DateTime sortDate(BaseAsset asset, TimelineSortField sort) => switch (sort) {
-    TimelineSortField.taken => asset.createdAt,
+  static DateTime sortDate(BaseAsset asset, TimelineSortField sort) => switch (sort.field) {
     TimelineSortField.modified => asset.updatedAt,
     // Only server assets have an upload date; device-only assets have not been added to Immich yet.
     TimelineSortField.added => (asset is RemoteAsset ? asset.uploadedAt : null) ?? asset.createdAt,
     // Not offered on the screens that sort in memory (see TimelineViewSurfaceSorts.allowedSorts).
-    TimelineSortField.size => asset.createdAt,
+    _ => asset.createdAt,
   };
 
   Stream<List<Bucket>> _buckets() => base.bucketSource().asyncMap((upstreamBuckets) async {
@@ -49,11 +48,11 @@ class InMemorySortedQuery {
     return _sorted.sublist(offset, end);
   }
 
-  /// Newest first by the chosen date. Ties keep the upstream order (the sort below is made stable by the index).
+  /// Newest first (oldest first for the ascending sorts) by the chosen date. Ties keep the upstream order (the sort below is made stable by the index).
   static List<BaseAsset> sortAssets(List<BaseAsset> assets, TimelineSortField sort) {
     final indexed = [for (var i = 0; i < assets.length; i++) (i, assets[i], sortDate(assets[i], sort))];
     indexed.sort((a, b) {
-      final byDate = b.$3.compareTo(a.$3);
+      final byDate = sort.ascending ? a.$3.compareTo(b.$3) : b.$3.compareTo(a.$3);
       return byDate != 0 ? byDate : a.$1.compareTo(b.$1);
     });
     return [for (final entry in indexed) entry.$2];

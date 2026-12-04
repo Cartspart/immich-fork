@@ -12,7 +12,11 @@ import 'package:immich_mobile/fork/album_sorter/logic/album_sorter_logic.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/sorter_session.dart';
 import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
 import 'package:immich_mobile/fork/album_sorter/widgets/zoomable_photo.dart';
+import 'package:immich_mobile/domain/services/timeline.service.dart' show TimelineOrigin;
+import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart' show AssetViewer;
 import 'package:immich_mobile/presentation/widgets/asset_viewer/video_viewer.widget.dart';
+import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart' show timelineFactoryProvider;
+import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/providers/asset_viewer/video_player_provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/full_image.widget.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
@@ -640,6 +644,19 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
 
   String get _assetId => widget.session.ids[widget.index];
 
+  /// Opens the photo in Immich's regular viewer (share, three-dot menu, details, ...).
+  Future<void> _openInViewer(BaseAsset asset) async {
+    final timelineService = ref.read(timelineFactoryProvider).fromAssets([asset], TimelineOrigin.main);
+    AssetViewer.setAsset(ref, asset);
+    try {
+      await ref
+          .read(appRouterProvider)
+          .push(AssetViewerRoute(initialIndex: 0, timelineService: timelineService));
+    } finally {
+      timelineService.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final assetId = _assetId;
@@ -667,11 +684,19 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
                 children: [
                   ColoredBox(color: scheme.surfaceContainerHighest),
                   if (asset != null && _playing)
-                    _InlineVideo(asset: asset, image: image, isCurrent: active)
+                    // A playing video keeps its own touches (tap to pause); the carousel can still be dragged from the
+                    // edges of the frame, as while a photo is zoomed.
+                    ZoomablePhoto(
+                      active: active,
+                      pager: widget.pager,
+                      edgeOnly: true,
+                      child: _InlineVideo(asset: asset, image: image, isCurrent: active),
+                    )
                   else if (asset != null)
                     ZoomablePhoto(
                       active: active,
                       pager: widget.pager,
+                      onTap: () => _openInViewer(asset), // tapping the photo (or the video outside its play button)
                       child: image,
                     ),
                   if (isVideo && !_playing)

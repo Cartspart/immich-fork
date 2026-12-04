@@ -124,7 +124,7 @@ class TimelineViewSortedQueries {
             _db.stackEntity,
             _db.localAlbumAssetEntity,
             _db.localAlbumEntity,
-            if (sort == TimelineSortField.size) _db.remoteExifEntity,
+            if (sort.isSize) _db.remoteExifEntity,
           },
         )
         .watch()
@@ -149,7 +149,7 @@ class TimelineViewSortedQueries {
               _db.remoteAssetEntity,
               _db.localAssetEntity,
               _db.remoteAlbumAssetEntity,
-              if (sort == TimelineSortField.size) _db.remoteExifEntity,
+              if (sort.isSize) _db.remoteExifEntity,
             },
           )
           .watch()

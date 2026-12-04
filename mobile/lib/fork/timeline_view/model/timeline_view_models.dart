@@ -32,6 +32,28 @@ enum TimelineSortField {
   /// File size, largest first (server assets only; device-only assets have no known size and come last). The grid is
   /// not split into dated sections in this order (see [TimelineViewPrefs.effectiveGrouping]). Appended: names persist.
   size,
+
+  // Oldest / smallest first. Appended: names persist.
+  takenOldest,
+  modifiedOldest,
+  addedOldest,
+  sizeSmallest,
+}
+
+extension TimelineSortFieldInfo on TimelineSortField {
+  /// The sort without its direction (e.g. [TimelineSortField.takenOldest] -> [TimelineSortField.taken]).
+  TimelineSortField get field => switch (this) {
+    TimelineSortField.takenOldest => TimelineSortField.taken,
+    TimelineSortField.modifiedOldest => TimelineSortField.modified,
+    TimelineSortField.addedOldest => TimelineSortField.added,
+    TimelineSortField.sizeSmallest => TimelineSortField.size,
+    _ => this,
+  };
+
+  /// Oldest / smallest first.
+  bool get ascending => this != field;
+
+  bool get isSize => field == TimelineSortField.size;
 }
 
 /// Screens that carry their own, separately persisted, view settings.
@@ -69,16 +91,21 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
   Set<TimelineSortField> get allowedSorts => switch (this) {
     TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {
       TimelineSortField.taken,
+      TimelineSortField.takenOldest,
       TimelineSortField.modified,
+      TimelineSortField.modifiedOldest,
     },
-    TimelineViewSurface.main || TimelineViewSurface.album => const {
+    TimelineViewSurface.main || TimelineViewSurface.album => TimelineSortField.values.toSet(),
+    _ => const {
       TimelineSortField.taken,
+      TimelineSortField.takenOldest,
       TimelineSortField.modified,
+      TimelineSortField.modifiedOldest,
       TimelineSortField.added,
-      TimelineSortField.size,
+      TimelineSortField.addedOldest,
     },
-    _ => const {TimelineSortField.taken, TimelineSortField.modified, TimelineSortField.added},
   };
+
 }
 
 /// Which kinds of photos a screen shows (Photos tab and cloud albums only; see [TimelineViewSurface.hasFilter]).
@@ -171,7 +198,7 @@ class TimelineViewPrefs {
   static const TimelineViewPrefs defaults = TimelineViewPrefs();
 
   /// The grouping actually applied: sorting by file size has no dates to section by, so it is always one grid.
-  TimelineGrouping get effectiveGrouping => sort == TimelineSortField.size ? TimelineGrouping.none : grouping;
+  TimelineGrouping get effectiveGrouping => sort.isSize ? TimelineGrouping.none : grouping;
 
   /// The scrubber's "snap to month" jumps between month boundaries. With no sections there is nothing to snap to.
   bool get snapsToMonth => effectiveGrouping != TimelineGrouping.none;

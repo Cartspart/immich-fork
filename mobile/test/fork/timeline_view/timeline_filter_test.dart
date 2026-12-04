@@ -60,4 +60,41 @@ void main() {
       expect(sql, contains('rae.deleted_at IS NOT NULL'));
     });
   });
+
+  group('oldest / smallest first', () {
+    test('sort direction helpers', () {
+      expect(TimelineSortField.takenOldest.field, TimelineSortField.taken);
+      expect(TimelineSortField.sizeSmallest.isSize, isTrue);
+      expect(TimelineSortField.size.ascending, isFalse);
+      expect(TimelineSortField.addedOldest.ascending, isTrue);
+    });
+
+    test('main SQL runs ascending, with unknown sizes still last', () {
+      final oldest = SortedTimelineSql.mainAssetOrder(['u'], TimelineSortField.modifiedOldest).sql;
+      expect(oldest, contains('ORDER BY sort_day ASC, sort_ts ASC, id ASC'));
+      final smallest = SortedTimelineSql.mainAssetOrder(['u'], TimelineSortField.sizeSmallest).sql;
+      expect(smallest, contains('9223372036854775807'));
+      expect(smallest, contains('sort_ts ASC'));
+      expect(SortedTimelineSql.mainBuckets(['u'], TimelineSortField.takenOldest).sql, contains('ORDER BY sort_day ASC'));
+    });
+
+    test('album: oldest first always ascends, size follows its own direction', () {
+      final a = SortedTimelineSql.albumAssetOrder('a', TimelineSortField.addedOldest, ascending: false).sql;
+      expect(a, contains(' ASC, '));
+      final b = SortedTimelineSql.albumAssetOrder('a', TimelineSortField.size, ascending: true).sql;
+      expect(b, contains('DESC'));
+    });
+
+    test('device SQL', () {
+      final sql = SortedTimelineSql.deviceAssetOrder(null, TimelineSortField.modifiedOldest, TimelineFilter.defaults).sql;
+      expect(sql, contains('lae.updated_at'));
+      expect(sql, contains('ASC'));
+    });
+
+    test('allowed sorts', () {
+      expect(TimelineViewSurface.main.allowedSorts.length, TimelineSortField.values.length);
+      expect(TimelineViewSurface.favorite.allowedSorts, contains(TimelineSortField.addedOldest));
+      expect(TimelineViewSurface.favorite.allowedSorts, isNot(contains(TimelineSortField.sizeSmallest)));
+    });
+  });
 }

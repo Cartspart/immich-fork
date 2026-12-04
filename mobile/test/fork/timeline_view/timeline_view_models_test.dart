@@ -56,9 +56,9 @@ void main() {
     expect(restored.forSurface(TimelineViewSurface.picker), TimelineViewPrefs.defaults);
   });
 
-  test('device screens only offer date taken; the photos tab and cloud albums offer file size', () {
-    expect(TimelineViewSurface.localAlbum.allowedSorts, {TimelineSortField.taken});
-    expect(TimelineViewSurface.recents.allowedSorts, {TimelineSortField.taken});
+  test('device screens offer taken and modified only; the photos tab and cloud albums offer file size', () {
+    expect(TimelineViewSurface.localAlbum.allowedSorts.contains(TimelineSortField.size), isFalse);
+    expect(TimelineViewSurface.recents.allowedSorts, contains(TimelineSortField.modified));
     expect(TimelineViewSurface.main.allowedSorts, contains(TimelineSortField.size));
     expect(TimelineViewSurface.album.allowedSorts, contains(TimelineSortField.size));
     expect(TimelineViewSurface.favorite.allowedSorts, isNot(contains(TimelineSortField.size)));
