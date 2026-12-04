@@ -1,0 +1,790 @@
+From a686304f15d656a551e6f64559fe4a7bc867536d Mon Sep 17 00:00:00 2001
+From: "Immich Fork (Claude)" <fork@localhost>
+Date: Fri, 4 Dec 2026 21:33:05 +0000
+Subject: [PATCH] fork: rewrite View menu toggle, share one settings store
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ mobile/lib/fork/FORK_CHANGES.md               |  10 +
+ .../album_sorter/data/album_sorter_store.dart |  43 +--
+ .../data/backup_exclusion_store.dart          |  42 +--
+ .../lib/fork/common/fork_settings_store.dart  |  64 +++++
+ .../data/device_album_sort_store.dart         |  43 +--
+ .../fork/photo_state/data/watch_store.dart    |  42 +--
+ .../smart_delete/smart_delete_action.dart     |  35 +--
+ .../data/timeline_view_prefs_store.dart       |  49 +---
+ .../widgets/timeline_view_buttons.dart        | 267 +++++++++++-------
+ 9 files changed, 299 insertions(+), 296 deletions(-)
+ create mode 100644 mobile/lib/fork/common/fork_settings_store.dart
+
+diff --git a/mobile/lib/fork/FORK_CHANGES.md b/mobile/lib/fork/FORK_CHANGES.md
+index be05376..9f50813 100644
+--- a/mobile/lib/fork/FORK_CHANGES.md
++++ b/mobile/lib/fork/FORK_CHANGES.md
+@@ -358,6 +358,16 @@ Rules:
+   so declining Android's prompt for a phone-only photo in the same selection no longer cancels it. The icon uses the same
+   size/box as the other action icons.
+ 
++- **Shared settings store (cleanup):** `fork/common/fork_settings_store.dart` (`ForkSettingsStore<T>`) is the single place that
++  reads/writes a fork value as one row of the existing `settings` table (missing/corrupt row -> fallback). The six per-feature
++  stores (`TimelineViewPrefsStore`, `DeviceAlbumSortStore`, `BackupExclusionStore`, `AlbumSorterStore`, `WatchStore`,
++  `SmartDeleteStore`) are thin subclasses; keys and stored formats are unchanged, so existing data keeps working and the
++  `backup.repository.dart` hook is untouched.
++- **View menu rewrite:** `_ViewMenuButton` (timeline_view_buttons.dart) uses `OverlayPortal` + `AnimationController`. The View
++  button simply toggles the menu (open and close both animate and can be tapped rapidly; no timing hacks). A transparent layer
++  closes the menu when a touch drags past the scroll slop or completes outside the menu; touches on the button itself are left
++  to the button.
++
+ ## Updating to a new upstream version
+ 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
+ 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
+diff --git a/mobile/lib/fork/album_sorter/data/album_sorter_store.dart b/mobile/lib/fork/album_sorter/data/album_sorter_store.dart
+index 829e8fb..d73ed7c 100644
+--- a/mobile/lib/fork/album_sorter/data/album_sorter_store.dart
++++ b/mobile/lib/fork/album_sorter/data/album_sorter_store.dart
+@@ -1,38 +1,17 @@
+-import 'dart:convert';
+-
+-import 'package:drift/drift.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+-import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
+ import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
++import 'package:immich_mobile/fork/common/fork_settings_store.dart';
+ 
+-/// Persists [AlbumSorterPrefs] as one JSON row in the existing `settings` table (same approach as the other fork
+-/// features: no migration, upstream ignores unknown keys).
+-class AlbumSorterStore {
++/// Persists [AlbumSorterPrefs] (grid size, per-order resume points, ...).
++class AlbumSorterStore extends ForkSettingsStore<AlbumSorterPrefs> {
+   static const String settingsKey = 'fork.album_sorter.prefs';
+ 
+-  final Drift _db;
+-
+-  const AlbumSorterStore(this._db);
+-
+-  Future<AlbumSorterPrefs> load() async {
+-    try {
+-      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
+-      final raw = row?.value;
+-      return raw == null ? const AlbumSorterPrefs() : AlbumSorterPrefs.fromJson(jsonDecode(raw));
+-    } catch (_) {
+-      return const AlbumSorterPrefs();
+-    }
+-  }
+-
+-  Future<void> save(AlbumSorterPrefs prefs) {
+-    return _db
+-        .into(_db.settingsEntity)
+-        .insertOnConflictUpdate(
+-          SettingsEntityCompanion.insert(
+-            key: settingsKey,
+-            value: Value(jsonEncode(prefs.toJson())),
+-            updatedAt: Value(DateTime.now()),
+-          ),
+-        );
+-  }
++  AlbumSorterStore(Drift db)
++    : super.json(
++        db,
++        settingsKey,
++        fromJson: AlbumSorterPrefs.fromJson,
++        toJson: (prefs) => prefs.toJson(),
++        fallback: const AlbumSorterPrefs(),
++      );
+ }
+diff --git a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart
+index 0832236..f68f030 100644
+--- a/mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart
++++ b/mobile/lib/fork/backup_exclusions/data/backup_exclusion_store.dart
+@@ -1,37 +1,17 @@
+-import 'dart:convert';
+-
+-import 'package:drift/drift.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+-import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
+ import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
++import 'package:immich_mobile/fork/common/fork_settings_store.dart';
+ 
+-/// Keeps [ExclusionState] as one JSON row in the existing `settings` table (no migration; upstream ignores the key).
+-class BackupExclusionStore {
++/// Keeps the [ExclusionState] (the "do not back up" list and its server mirror bookkeeping).
++class BackupExclusionStore extends ForkSettingsStore<ExclusionState> {
+   static const String settingsKey = 'fork.backup_exclusions';
+ 
+-  final Drift _db;
+-
+-  const BackupExclusionStore(this._db);
+-
+-  Future<ExclusionState> load() async {
+-    try {
+-      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
+-      final raw = row?.value;
+-      return raw == null ? const ExclusionState() : ExclusionState.fromJson(jsonDecode(raw));
+-    } catch (_) {
+-      return const ExclusionState();
+-    }
+-  }
+-
+-  Future<void> save(ExclusionState state) {
+-    return _db
+-        .into(_db.settingsEntity)
+-        .insertOnConflictUpdate(
+-          SettingsEntityCompanion.insert(
+-            key: settingsKey,
+-            value: Value(jsonEncode(state.toJson())),
+-            updatedAt: Value(DateTime.now()),
+-          ),
+-        );
+-  }
++  BackupExclusionStore(Drift db)
++    : super.json(
++        db,
++        settingsKey,
++        fromJson: ExclusionState.fromJson,
++        toJson: (state) => state.toJson(),
++        fallback: const ExclusionState(),
++      );
+ }
+diff --git a/mobile/lib/fork/common/fork_settings_store.dart b/mobile/lib/fork/common/fork_settings_store.dart
+new file mode 100644
+index 0000000..8d1b728
+--- /dev/null
++++ b/mobile/lib/fork/common/fork_settings_store.dart
+@@ -0,0 +1,64 @@
++import 'dart:convert';
++
++import 'package:drift/drift.dart' show Value;
++import 'package:immich_mobile/data/db/main/database.dart';
++import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
++
++/// One value of type [T] kept as a single row of the app's existing `settings` table (key/value).
++///
++/// Every fork feature that needs to remember something uses this, instead of a table of its own: no schema migration,
++/// nothing to regenerate, and upstream's `SettingsRepository` ignores keys it does not know. A missing, unreadable or
++/// corrupt row yields [fallback], so a bad value can never break a screen.
++///
++/// Keys in use (all start with `fork.`): `timeline_view.prefs`, `device_albums.sort`, `album_sorter.prefs`,
++/// `backup_exclusions`, `photo_state.watch`, `smart_delete.dual_mode`.
++class ForkSettingsStore<T> {
++  final Drift _db;
++  final String key;
++  final T fallback;
++  final T Function(String raw) _decode;
++  final String Function(T value) _encode;
++
++  /// Stores [T] as the raw string produced by [encode].
++  ForkSettingsStore.raw(
++    this._db,
++    this.key, {
++    required T Function(String raw) decode,
++    required String Function(T value) encode,
++    required this.fallback,
++  }) : _decode = decode,
++       _encode = encode;
++
++  /// Stores [T] as JSON.
++  ForkSettingsStore.json(
++    Drift db,
++    String key, {
++    required T Function(Object? json) fromJson,
++    required Object? Function(T value) toJson,
++    required T fallback,
++  }) : this.raw(
++         db,
++         key,
++         decode: (raw) => fromJson(jsonDecode(raw)),
++         encode: (value) => jsonEncode(toJson(value)),
++         fallback: fallback,
++       );
++
++  Future<T> load() async {
++    try {
++      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(key))).getSingleOrNull();
++      final raw = row?.value;
++      return raw == null ? fallback : _decode(raw);
++    } catch (_) {
++      return fallback;
++    }
++  }
++
++  Future<void> save(T value) {
++    return _db
++        .into(_db.settingsEntity)
++        .insertOnConflictUpdate(
++          SettingsEntityCompanion.insert(key: key, value: Value(_encode(value)), updatedAt: Value(DateTime.now())),
++        );
++  }
++}
+diff --git a/mobile/lib/fork/device_albums/data/device_album_sort_store.dart b/mobile/lib/fork/device_albums/data/device_album_sort_store.dart
+index efeecdb..483924b 100644
+--- a/mobile/lib/fork/device_albums/data/device_album_sort_store.dart
++++ b/mobile/lib/fork/device_albums/data/device_album_sort_store.dart
+@@ -1,38 +1,17 @@
+-import 'dart:convert';
+-
+-import 'package:drift/drift.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+-import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
++import 'package:immich_mobile/fork/common/fork_settings_store.dart';
+ import 'package:immich_mobile/fork/device_albums/model/device_album_sort.dart';
+ 
+-/// Persists the "On this device" sort as one JSON row in the existing `settings` table (same approach as the
+-/// timeline-view prefs: no migration, upstream ignores unknown keys).
+-class DeviceAlbumSortStore {
++/// Persists the "On this device" album list sort.
++class DeviceAlbumSortStore extends ForkSettingsStore<DeviceAlbumSort> {
+   static const String settingsKey = 'fork.device_albums.sort';
+ 
+-  final Drift _db;
+-
+-  const DeviceAlbumSortStore(this._db);
+-
+-  Future<DeviceAlbumSort> load() async {
+-    try {
+-      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
+-      final raw = row?.value;
+-      return raw == null ? DeviceAlbumSort.defaults : DeviceAlbumSort.fromJson(jsonDecode(raw));
+-    } catch (_) {
+-      return DeviceAlbumSort.defaults;
+-    }
+-  }
+-
+-  Future<void> save(DeviceAlbumSort sort) {
+-    return _db
+-        .into(_db.settingsEntity)
+-        .insertOnConflictUpdate(
+-          SettingsEntityCompanion.insert(
+-            key: settingsKey,
+-            value: Value(jsonEncode(sort.toJson())),
+-            updatedAt: Value(DateTime.now()),
+-          ),
+-        );
+-  }
++  DeviceAlbumSortStore(Drift db)
++    : super.json(
++        db,
++        settingsKey,
++        fromJson: DeviceAlbumSort.fromJson,
++        toJson: (sort) => sort.toJson(),
++        fallback: DeviceAlbumSort.defaults,
++      );
+ }
+diff --git a/mobile/lib/fork/photo_state/data/watch_store.dart b/mobile/lib/fork/photo_state/data/watch_store.dart
+index 32d496a..8bc126d 100644
+--- a/mobile/lib/fork/photo_state/data/watch_store.dart
++++ b/mobile/lib/fork/photo_state/data/watch_store.dart
+@@ -1,37 +1,17 @@
+-import 'dart:convert';
+-
+-import 'package:drift/drift.dart' show Value;
+ import 'package:immich_mobile/data/db/main/database.dart';
+-import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
++import 'package:immich_mobile/fork/common/fork_settings_store.dart';
+ import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
+ 
+-/// Keeps [WatchState] as one JSON row in the existing `settings` table (local only, never mirrored to the server).
+-class WatchStore {
++/// Keeps the [WatchState] (trashed photos being watched, pending notice). Local only, never sent to the server.
++class WatchStore extends ForkSettingsStore<WatchState> {
+   static const String settingsKey = 'fork.photo_state.watch';
+ 
+-  final Drift _db;
+-
+-  const WatchStore(this._db);
+-
+-  Future<WatchState> load() async {
+-    try {
+-      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
+-      final raw = row?.value;
+-      return raw == null ? const WatchState() : WatchState.fromJson(jsonDecode(raw));
+-    } catch (_) {
+-      return const WatchState();
+-    }
+-  }
+-
+-  Future<void> save(WatchState state) {
+-    return _db
+-        .into(_db.settingsEntity)
+-        .insertOnConflictUpdate(
+-          SettingsEntityCompanion.insert(
+-            key: settingsKey,
+-            value: Value(jsonEncode(state.toJson())),
+-            updatedAt: Value(DateTime.now()),
+-          ),
+-        );
+-  }
++  WatchStore(Drift db)
++    : super.json(
++        db,
++        settingsKey,
++        fromJson: WatchState.fromJson,
++        toJson: (state) => state.toJson(),
++        fallback: const WatchState(),
++      );
+ }
+diff --git a/mobile/lib/fork/smart_delete/smart_delete_action.dart b/mobile/lib/fork/smart_delete/smart_delete_action.dart
+index dd5f2ac..6772945 100644
+--- a/mobile/lib/fork/smart_delete/smart_delete_action.dart
++++ b/mobile/lib/fork/smart_delete/smart_delete_action.dart
+@@ -1,12 +1,11 @@
+ import 'dart:async';
+ 
+-import 'package:drift/drift.dart' hide Column;
+ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/constants/enums.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+-import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
+ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
++import 'package:immich_mobile/fork/common/fork_settings_store.dart';
+ import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
+ import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
+ import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
+@@ -20,30 +19,18 @@ import 'package:immich_mobile/services/toast.service.dart';
+ import 'package:immich_mobile/utils/error_handler.dart';
+ import 'package:immich_ui/immich_ui.dart' show ImmichIconSize;
+ 
+-/// Remembers the last choice for photos that are on both, as one row in the `settings` table.
+-class SmartDeleteStore {
++/// Remembers the last choice for photos that are on both (stored as the mode's name).
++class SmartDeleteStore extends ForkSettingsStore<DualDeleteMode> {
+   static const String settingsKey = 'fork.smart_delete.dual_mode';
+ 
+-  final Drift _db;
+-
+-  const SmartDeleteStore(this._db);
+-
+-  Future<DualDeleteMode> load() async {
+-    try {
+-      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
+-      return DualDeleteMode.values.firstWhere((m) => m.name == row?.value, orElse: () => DualDeleteMode.both);
+-    } catch (_) {
+-      return DualDeleteMode.both;
+-    }
+-  }
+-
+-  Future<void> save(DualDeleteMode mode) {
+-    return _db
+-        .into(_db.settingsEntity)
+-        .insertOnConflictUpdate(
+-          SettingsEntityCompanion.insert(key: settingsKey, value: Value(mode.name), updatedAt: Value(DateTime.now())),
+-        );
+-  }
++  SmartDeleteStore(Drift db)
++    : super.raw(
++        db,
++        settingsKey,
++        decode: (raw) => DualDeleteMode.values.firstWhere((m) => m.name == raw, orElse: () => DualDeleteMode.both),
++        encode: (mode) => mode.name,
++        fallback: DualDeleteMode.both,
++      );
+ }
+ 
+ typedef _Both = ({String remoteId, String localId, String? checksum});
+diff --git a/mobile/lib/fork/timeline_view/data/timeline_view_prefs_store.dart b/mobile/lib/fork/timeline_view/data/timeline_view_prefs_store.dart
+index 377fa31..ef565e2 100644
+--- a/mobile/lib/fork/timeline_view/data/timeline_view_prefs_store.dart
++++ b/mobile/lib/fork/timeline_view/data/timeline_view_prefs_store.dart
+@@ -1,44 +1,17 @@
+-import 'dart:convert';
+-
+-import 'package:drift/drift.dart';
+ import 'package:immich_mobile/data/db/main/database.dart';
+-import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
++import 'package:immich_mobile/fork/common/fork_settings_store.dart';
+ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart';
+ 
+-/// Persists [TimelineViewPrefsState] as one JSON row in the app's existing `settings` table.
+-///
+-/// Upstream's `SettingsRepository` ignores rows whose key it does not know, so this row is invisible to it. Using that
+-/// table (instead of a new one) means no schema migration and nothing to regenerate.
+-class TimelineViewPrefsStore {
++/// Persists [TimelineViewPrefsState] (group / sort / filter per screen).
++class TimelineViewPrefsStore extends ForkSettingsStore<TimelineViewPrefsState> {
+   static const String settingsKey = 'fork.timeline_view.prefs';
+ 
+-  final Drift _db;
+-
+-  const TimelineViewPrefsStore(this._db);
+-
+-  Future<TimelineViewPrefsState> load() async {
+-    try {
+-      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
+-      final raw = row?.value;
+-      if (raw == null) {
+-        return TimelineViewPrefsState.defaults;
+-      }
+-      return TimelineViewPrefsState.fromJson(jsonDecode(raw));
+-    } catch (_) {
+-      // A corrupt or unreadable row must never break the photos tab; fall back to the defaults.
+-      return TimelineViewPrefsState.defaults;
+-    }
+-  }
+-
+-  Future<void> save(TimelineViewPrefsState state) {
+-    return _db
+-        .into(_db.settingsEntity)
+-        .insertOnConflictUpdate(
+-          SettingsEntityCompanion.insert(
+-            key: settingsKey,
+-            value: Value(jsonEncode(state.toJson())),
+-            updatedAt: Value(DateTime.now()),
+-          ),
+-        );
+-  }
++  TimelineViewPrefsStore(Drift db)
++    : super.json(
++        db,
++        settingsKey,
++        fromJson: TimelineViewPrefsState.fromJson,
++        toJson: (state) => state.toJson(),
++        fallback: TimelineViewPrefsState.defaults,
++      );
+ }
+diff --git a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+index 3c34fcd..a0b03b7 100644
+--- a/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
++++ b/mobile/lib/fork/timeline_view/widgets/timeline_view_buttons.dart
+@@ -1,5 +1,4 @@
+-import 'dart:math' show max;
+-
++import 'package:flutter/gestures.dart' show kTouchSlop;
+ import 'package:flutter/material.dart';
+ import 'package:hooks_riverpod/hooks_riverpod.dart';
+ import 'package:immich_mobile/extensions/build_context_extensions.dart';
+@@ -82,17 +81,10 @@ class TimelineViewButtons extends ConsumerStatefulWidget {
+ }
+ 
+ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+-  final GlobalKey _buttonKey = GlobalKey();
+-
+-  // A touch that lands on this button while the menu is open closes the menu (see _showViewMenu); the tap that follows
+-  // must not open it again.
+-  DateTime _ignoreOpenUntil = DateTime.fromMillisecondsSinceEpoch(0);
+-
+   TimelineViewSurface get surface => widget.surface;
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final followAlbumAppBarStyle = widget.followAlbumAppBarStyle;
+     final prefs = ref.watch(
+       timelineViewPrefsProvider.select(
+         (value) => (value.valueOrNull ?? TimelineViewPrefsState.defaults).forSurface(surface),
+@@ -102,8 +94,10 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+ 
+     Color? iconColor = context.primaryColor;
+     List<Shadow>? iconShadows;
+-    if (followAlbumAppBarStyle) {
+-      final progress = TimelineViewButtons._scrollProgress(context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>());
++    if (widget.followAlbumAppBarStyle) {
++      final progress = TimelineViewButtons._scrollProgress(
++        context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>(),
++      );
+       iconColor = Color.lerp(Colors.white, context.primaryColor, progress);
+       iconShadows = [
+         if (progress < 0.95)
+@@ -113,15 +107,12 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+       ];
+     }
+ 
+-    final hasSort = surface.allowedSorts.length > 1;
+-    final filterActive = prefs.filter != TimelineFilter.defaults;
+-
+     void openSheet(Widget Function(BuildContext) builder) {
+       showModalBottomSheet<void>(context: context, builder: builder);
+     }
+ 
+     final entries = <_MenuEntry>[
+-      if (hasSort)
++      if (surface.allowedSorts.length > 1)
+         _MenuEntry(
+           Icons.sort_rounded,
+           'Sort',
+@@ -138,7 +129,7 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+       if (surface.hasFilter)
+         _MenuEntry(
+           Icons.filter_alt_outlined,
+-          filterActive ? 'Filter (on)' : 'Filter',
++          prefs.filter != TimelineFilter.defaults ? 'Filter (on)' : 'Filter',
+           () => openSheet((_) => _FilterSheet(surface: surface)),
+         ),
+       _MenuEntry(
+@@ -158,21 +149,9 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+     ];
+ 
+     // One button instead of three, so the app bar keeps its room (and the logo its size).
+-    return IconButton(
+-      key: _buttonKey,
+-      tooltip: 'View options',
++    return _ViewMenuButton(
+       icon: Icon(Icons.tune_rounded, color: iconColor, shadows: iconShadows),
+-      onPressed: () {
+-        if (DateTime.now().isBefore(_ignoreOpenUntil)) {
+-          return;
+-        }
+-        _showViewMenu(
+-          context,
+-          _buttonKey,
+-          entries,
+-          onTouchOnAnchor: () => _ignoreOpenUntil = DateTime.now().add(const Duration(milliseconds: 600)),
+-        );
+-      },
++      entries: entries,
+     );
+   }
+ }
+@@ -185,101 +164,173 @@ class _MenuEntry {
+   const _MenuEntry(this.icon, this.label, this.onTap);
+ }
+ 
+-/// A small menu under [anchorKey] that closes the moment a finger touches anywhere else (not when it is lifted, as a
+-/// normal popup does), while that touch still goes through to what is underneath, so starting to scroll the photos
+-/// dismisses it and scrolls at once.
+-void _showViewMenu(
+-  BuildContext context,
+-  GlobalKey anchorKey,
+-  List<_MenuEntry> entries, {
+-  required VoidCallback onTouchOnAnchor,
+-}) {
+-  final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+-  final overlay = Overlay.of(context, rootOverlay: true);
+-  final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+-  if (box == null || overlayBox == null) {
+-    return;
++/// The View button and its drop-down menu.
++///
++/// The button is an ordinary [IconButton] that toggles the menu, so pressing it while the menu is open closes it with
++/// the same animation, and it can be tapped as fast as you like (the animation just reverses from where it is).
++///
++/// While the menu is open a transparent layer above the screen watches (never blocks) touches: the menu closes when a
++/// touch drags past the scroll slop (start scrolling the gallery) or when a touch completes anywhere outside the menu.
++/// Touches that start on the button itself are left to the button, which is what makes the toggle work.
++class _ViewMenuButton extends StatefulWidget {
++  final Widget icon;
++  final List<_MenuEntry> entries;
++
++  const _ViewMenuButton({required this.icon, required this.entries});
++
++  @override
++  State<_ViewMenuButton> createState() => _ViewMenuButtonState();
++}
++
++class _ViewMenuButtonState extends State<_ViewMenuButton> with SingleTickerProviderStateMixin {
++  final OverlayPortalController _portal = OverlayPortalController();
++  final LayerLink _link = LayerLink();
++  final GlobalKey _buttonKey = GlobalKey();
++  late final AnimationController _animation = AnimationController(
++    vsync: this,
++    duration: const Duration(milliseconds: 160),
++    reverseDuration: const Duration(milliseconds: 120),
++  )..addStatusListener(_onStatus);
++
++  // The one pointer being watched for a "full press outside", and where it went down.
++  int? _watchedPointer;
++  Offset _watchedStart = Offset.zero;
++
++  bool get _isOpen => _animation.status == AnimationStatus.forward || _animation.status == AnimationStatus.completed;
++
++  void _onStatus(AnimationStatus status) {
++    if (status == AnimationStatus.dismissed && _portal.isShowing) {
++      _portal.hide();
++    }
+   }
+-  final anchor = box.localToGlobal(Offset.zero, ancestor: overlayBox) & box.size;
+-  final theme = Theme.of(context);
+-
+-  late final OverlayEntry entry;
+-  var closed = false;
+-  void close() {
+-    if (!closed) {
+-      closed = true;
+-      entry.remove();
++
++  void _toggle() => _isOpen ? _close() : _open();
++
++  void _open() {
++    if (!_portal.isShowing) {
++      _portal.show();
+     }
++    _animation.forward();
++  }
++
++  void _close() {
++    _watchedPointer = null;
++    _animation.reverse();
+   }
+ 
+-  entry = OverlayEntry(
+-    builder: (_) => Stack(
++  bool _onButton(Offset globalPosition) {
++    final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
++    return box != null && box.hasSize && (box.localToGlobal(Offset.zero) & box.size).contains(globalPosition);
++  }
++
++  void _pointerDown(PointerDownEvent event) {
++    // Only an outside touch that starts while the menu is open counts; the button handles its own.
++    _watchedPointer = _isOpen && !_onButton(event.position) ? event.pointer : null;
++    _watchedStart = event.position;
++  }
++
++  void _pointerMove(PointerMoveEvent event) {
++    if (event.pointer == _watchedPointer && (event.position - _watchedStart).distance > kTouchSlop) {
++      _close();
++    }
++  }
++
++  void _pointerUp(PointerUpEvent event) {
++    if (event.pointer == _watchedPointer) {
++      _close();
++    }
++  }
++
++  @override
++  void dispose() {
++    _animation.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return OverlayPortal.targetsRootOverlay(
++      controller: _portal,
++      overlayChildBuilder: _buildMenu,
++      child: CompositedTransformTarget(
++        link: _link,
++        child: IconButton(
++          key: _buttonKey,
++          tooltip: 'View options',
++          icon: widget.icon,
++          onPressed: _toggle,
++        ),
++      ),
++    );
++  }
++
++  Widget _buildMenu(BuildContext context) {
++    final theme = Theme.of(context);
++    final curved = CurvedAnimation(parent: _animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
++
++    return Stack(
+       children: [
+-        // Translucent: it sees the touch, then lets it carry on to the screen below.
++        // Translucent: it sees every touch and lets it carry on to the screen below.
+         Positioned.fill(
+           child: Listener(
+             behavior: HitTestBehavior.translucent,
+-            onPointerDown: (event) {
+-              // Touching the View button itself closes the menu and nothing more (no re-open on release).
+-              if (anchor.contains(overlayBox.globalToLocal(event.position))) {
+-                onTouchOnAnchor();
+-              }
+-              close();
+-            },
++            onPointerDown: _pointerDown,
++            onPointerMove: _pointerMove,
++            onPointerUp: _pointerUp,
++            onPointerCancel: (_) => _watchedPointer = null,
+           ),
+         ),
+-        Positioned(
+-          top: anchor.bottom,
+-          right: max(8.0, overlayBox.size.width - anchor.right),
+-          child: Listener(
+-            behavior: HitTestBehavior.opaque,
+-            // Fades and grows from the button's corner, like a normal popup menu.
+-            child: TweenAnimationBuilder<double>(
+-              tween: Tween(begin: 0, end: 1),
+-              duration: const Duration(milliseconds: 160),
+-              curve: Curves.easeOutCubic,
+-              builder: (context, t, child) => Opacity(
+-                opacity: t,
+-                child: Transform.scale(scale: 0.85 + 0.15 * t, alignment: Alignment.topRight, child: child),
+-              ),
+-              child: Material(
+-              elevation: 4,
+-              color: theme.colorScheme.surfaceContainer,
+-              borderRadius: BorderRadius.circular(12),
+-              clipBehavior: Clip.antiAlias,
+-              child: IntrinsicWidth(
+-                child: Column(
+-                  mainAxisSize: MainAxisSize.min,
+-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+-                  children: [
+-                    for (final e in entries)
+-                      InkWell(
+-                        onTap: () {
+-                          close();
+-                          e.onTap();
+-                        },
+-                        child: Padding(
+-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+-                          child: Row(
+-                            children: [
+-                              Icon(e.icon, size: 22),
+-                              const SizedBox(width: 14),
+-                              Text(e.label, style: theme.textTheme.bodyLarge),
+-                            ],
++        CompositedTransformFollower(
++          link: _link,
++          showWhenUnlinked: false,
++          targetAnchor: Alignment.bottomRight,
++          followerAnchor: Alignment.topRight,
++          child: Align(
++            alignment: Alignment.topRight,
++            child: FadeTransition(
++              opacity: curved,
++              // Grows from (and shrinks back into) the button's corner, like a normal popup menu.
++              child: ScaleTransition(
++                scale: Tween<double>(begin: 0.85, end: 1).animate(curved),
++                alignment: Alignment.topRight,
++                child: Material(
++                  elevation: 4,
++                  color: theme.colorScheme.surfaceContainer,
++                  borderRadius: BorderRadius.circular(12),
++                  clipBehavior: Clip.antiAlias,
++                  child: IntrinsicWidth(
++                    child: Column(
++                      mainAxisSize: MainAxisSize.min,
++                      crossAxisAlignment: CrossAxisAlignment.stretch,
++                      children: [
++                        for (final e in widget.entries)
++                          InkWell(
++                            onTap: () {
++                              _close();
++                              e.onTap();
++                            },
++                            child: Padding(
++                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
++                              child: Row(
++                                children: [
++                                  Icon(e.icon, size: 22),
++                                  const SizedBox(width: 14),
++                                  Text(e.label, style: theme.textTheme.bodyLarge),
++                                ],
++                              ),
++                            ),
+                           ),
+-                        ),
+-                      ),
+-                  ],
++                      ],
++                    ),
++                  ),
+                 ),
+               ),
+             ),
+-            ),
+           ),
+         ),
+       ],
+-    ),
+-  );
+-  overlay.insert(entry);
++    );
++  }
+ }
+ 
+ /// A single-choice list in a bottom sheet. Picking an option applies it and closes the sheet.
+-- 
+2.43.0
+
