@@ -26,28 +26,37 @@ class TimelineViewSortedQueries {
   const TimelineViewSortedQueries(this._db);
 
   /// Main timeline (own + partner assets and not-yet-backed-up device assets).
-  TimelineQuery main(List<String> userIds, TimelineSortField sort) {
+  TimelineQuery main(
+    List<String> userIds,
+    TimelineSortField sort, {
+    TimelineFilter filter = TimelineFilter.defaults,
+  }) {
     final order = _AssetOrder(
       load: () => userIds.isEmpty
           ? Future.value(const <_AssetKey>[])
-          : _loadKeys(SortedTimelineSql.mainAssetOrder(userIds, sort), {
+          : _loadKeys(SortedTimelineSql.mainAssetOrder(userIds, sort, filter), {
               _db.remoteAssetEntity,
               _db.localAssetEntity,
               _db.stackEntity,
               _db.localAlbumAssetEntity,
               _db.localAlbumEntity,
+              _db.settingsEntity, // the exclusion list
               _db.remoteExifEntity, // file-size order reads it
             }),
     );
     return (
-      bucketSource: () => _watchMainBuckets(userIds, sort).map(order.invalidateOn),
+      bucketSource: () => _watchMainBuckets(userIds, sort, filter).map(order.invalidateOn),
       assetSource: (offset, count) => order.page(offset, count, _hydrate),
       origin: TimelineOrigin.main,
     );
   }
 
   /// A remote album, ordered ascending or descending according to the album's own order setting.
-  TimelineQuery remoteAlbum(String albumId, TimelineSortField sort) {
+  TimelineQuery remoteAlbum(
+    String albumId,
+    TimelineSortField sort, {
+    TimelineFilter filter = TimelineFilter.defaults,
+  }) {
     final order = _AssetOrder(
       load: () async {
         final album = await (_db.remoteAlbumEntity.select()..where((row) => row.id.equals(albumId))).getSingleOrNull();
@@ -58,22 +67,28 @@ class TimelineViewSortedQueries {
           albumId,
           sort,
           ascending: album.order == AlbumAssetOrder.asc,
+          filter: filter,
         );
-        return _loadKeys(statement, {_db.remoteAssetEntity, _db.remoteAlbumAssetEntity, _db.remoteExifEntity});
+        return _loadKeys(statement, {
+          _db.remoteAssetEntity,
+          _db.localAssetEntity,
+          _db.remoteAlbumAssetEntity,
+          _db.remoteExifEntity,
+        });
       },
     );
     return (
-      bucketSource: () => _watchAlbumBuckets(albumId, sort).map(order.invalidateOn),
+      bucketSource: () => _watchAlbumBuckets(albumId, sort, filter).map(order.invalidateOn),
       assetSource: (offset, count) => order.page(offset, count, _hydrate),
       origin: TimelineOrigin.remoteAlbum,
     );
   }
 
-  Stream<List<Bucket>> _watchMainBuckets(List<String> userIds, TimelineSortField sort) {
+  Stream<List<Bucket>> _watchMainBuckets(List<String> userIds, TimelineSortField sort, TimelineFilter filter) {
     if (userIds.isEmpty) {
       return Stream.value(const <Bucket>[]);
     }
-    final statement = SortedTimelineSql.mainBuckets(userIds, sort);
+    final statement = SortedTimelineSql.mainBuckets(userIds, sort, filter);
     return _db
         .customSelect(
           statement.sql,
@@ -84,6 +99,7 @@ class TimelineViewSortedQueries {
             _db.stackEntity,
             _db.localAlbumAssetEntity,
             _db.localAlbumEntity,
+            _db.settingsEntity,
             if (sort == TimelineSortField.size) _db.remoteExifEntity,
           },
         )
@@ -91,7 +107,7 @@ class TimelineViewSortedQueries {
         .map(_toBuckets);
   }
 
-  Stream<List<Bucket>> _watchAlbumBuckets(String albumId, TimelineSortField sort) {
+  Stream<List<Bucket>> _watchAlbumBuckets(String albumId, TimelineSortField sort, TimelineFilter filter) {
     // Re-evaluated whenever the album row changes, so toggling the album's asc/desc order refreshes the timeline.
     return (_db.remoteAlbumEntity.select()..where((row) => row.id.equals(albumId))).watch().switchMap<List<Bucket>>((
       albums,
@@ -100,13 +116,14 @@ class TimelineViewSortedQueries {
         return Stream.value(const <Bucket>[]);
       }
       final ascending = albums.first.order == AlbumAssetOrder.asc;
-      final statement = SortedTimelineSql.albumBuckets(albumId, sort, ascending: ascending);
+      final statement = SortedTimelineSql.albumBuckets(albumId, sort, ascending: ascending, filter: filter);
       return _db
           .customSelect(
             statement.sql,
             variables: statement.variables,
             readsFrom: {
               _db.remoteAssetEntity,
+              _db.localAssetEntity,
               _db.remoteAlbumAssetEntity,
               if (sort == TimelineSortField.size) _db.remoteExifEntity,
             },

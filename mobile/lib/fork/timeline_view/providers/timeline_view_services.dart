@@ -24,6 +24,7 @@ TimelineService createTimelineViewMainService(Ref ref, List<String> timelineUser
   TimelineViewSurface.main,
   (repo, groupBy) => repo.main(timelineUsers, groupBy),
   sqlSorted: (queries, sort) => queries.main(timelineUsers, sort),
+  filteredSql: (queries, sort, filter) => queries.main(timelineUsers, sort, filter: filter),
 );
 
 /// The timeline for the remote album [albumId], honouring the album screen's saved grouping and sort.
@@ -32,6 +33,7 @@ TimelineService createTimelineViewAlbumService(Ref ref, String albumId) => creat
   TimelineViewSurface.album,
   (repo, groupBy) => repo.remoteAlbum(albumId, groupBy),
   sqlSorted: (queries, sort) => queries.remoteAlbum(albumId, sort),
+  filteredSql: (queries, sort, filter) => queries.remoteAlbum(albumId, sort, filter: filter),
 );
 
 /// Builds the service for any other screen.
@@ -44,6 +46,7 @@ TimelineService createTimelineViewService(
   TimelineViewSurface surface,
   TimelineQuery Function(TimelineRepository repo, GroupAssetsBy groupBy) upstreamQuery, {
   TimelineQuery Function(TimelineViewSortedQueries queries, TimelineSortField sort)? sqlSorted,
+  TimelineQuery Function(TimelineViewSortedQueries queries, TimelineSortField sort, TimelineFilter filter)? filteredSql,
 }) {
   final prefs = ref.watch(timelineViewPrefsProvider.select((value) => value.valueOrNull?.forSurface(surface)));
   if (prefs == null) {
@@ -54,7 +57,11 @@ TimelineService createTimelineViewService(
 
   final db = ref.watch(driftProvider);
   final upstream = upstreamQuery(db.timelineRepository, GroupAssetsBy.day);
-  final base = switch (prefs.sort) {
+  // FORK(photo-state): a non-default filter (trashed / excluded / ...) needs the fork's own SQL, whatever the sort.
+  final filtered = filteredSql != null && prefs.filter != TimelineFilter.defaults
+      ? filteredSql(TimelineViewSortedQueries(db), prefs.sort, prefs.filter)
+      : null;
+  final base = filtered ?? switch (prefs.sort) {
     TimelineSortField.taken => upstream,
     _ when sqlSorted != null => sqlSorted(TimelineViewSortedQueries(db), prefs.sort),
     _ => InMemorySortedQuery(upstream, prefs.sort).query,

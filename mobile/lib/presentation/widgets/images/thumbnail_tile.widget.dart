@@ -162,7 +162,16 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
                       ),
                     ),
                   ),
-                if (storageIndicator && asset != null)
+                // FORK(photo-state): a photo that is in the server trash (shown when the filter allows it) is marked with a trash can
+                if (asset is RemoteAsset && asset.isTrashed)
+                  const Align(
+                    alignment: Alignment.bottomRight,
+                    child: Padding(
+                      padding: EdgeInsets.only(right: 10.0, bottom: 6.0),
+                      child: _TileOverlayIcon(Icons.delete_outline),
+                    ),
+                  )
+                else if (storageIndicator && asset != null)
                   AnimatedOpacity(
                     opacity: _hideIndicators ? 0.0 : 1.0,
                     duration: Durations.short4,

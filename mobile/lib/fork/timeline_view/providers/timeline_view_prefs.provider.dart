@@ -35,6 +35,10 @@ class TimelineViewPrefsNotifier extends AsyncNotifier<TimelineViewPrefsState> {
     return _update(surface, (prefs) => prefs.copyWith(sort: sort));
   }
 
+  Future<void> setFilter(TimelineViewSurface surface, TimelineFilter filter) {
+    return _update(surface, (prefs) => prefs.copyWith(filter: filter));
+  }
+
   Future<void> _update(TimelineViewSurface surface, TimelineViewPrefs Function(TimelineViewPrefs) change) async {
     final current = state.valueOrNull ?? TimelineViewPrefsState.defaults;
     final next = current.withSurface(surface, change(current.forSurface(surface)));

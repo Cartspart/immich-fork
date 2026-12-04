@@ -18,6 +18,7 @@ import 'package:immich_mobile/providers/infrastructure/toast.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/services/toast.service.dart';
 import 'package:immich_mobile/utils/error_handler.dart';
+import 'package:immich_ui/immich_ui.dart' show ImmichIconSize;
 
 /// Remembers the last choice for photos that are on both, as one row in the `settings` table.
 class SmartDeleteStore {
@@ -71,7 +72,8 @@ SmartSelection? _selectionOf(Iterable<BaseAsset> assets, String authUserId) {
   final both = <_Both>[];
   for (final asset in assets) {
     if (asset is RemoteAsset) {
-      if (asset.ownerId != authUserId) {
+      // Photos already in the server trash (shown when the timeline filter allows it) are not trashed again.
+      if (asset.ownerId != authUserId || asset.isTrashed) {
         continue;
       }
       final localId = asset.localId;
@@ -87,6 +89,11 @@ SmartSelection? _selectionOf(Iterable<BaseAsset> assets, String authUserId) {
   final selection = SmartSelection(serverIds: serverIds, deviceOnly: deviceOnly, both: both);
   return selection.isEmpty ? null : selection;
 }
+
+/// The remembered choice, so the icon can show it. Invalidated whenever it is saved.
+final _dualModeProvider = FutureProvider.autoDispose<DualDeleteMode>(
+  (ref) => SmartDeleteStore(ref.read(driftProvider)).load(),
+);
 
 final _smartSelectionProvider = Provider.family.autoDispose<SmartSelection?, ActionSource>((ref, source) {
   final assets = ref.watch(assetsActionProvider(source));
@@ -116,9 +123,15 @@ ActionItem? forkSmartDeleteItem(
 
   Future<void> run(DualDeleteMode mode) => _run(context, ref, source, selection, mode, cleanupLocal);
 
+  // The icon shows what a tap will do: photos on both follow the remembered choice.
+  final remembered = ref.watch(_dualModeProvider).valueOrNull ?? DualDeleteMode.both;
+  final hasBoth = selection.both.isNotEmpty;
+  final showServer = selection.serverIds.isNotEmpty || (hasBoth && remembered != DualDeleteMode.deviceOnly);
+  final showDevice = selection.deviceOnly.isNotEmpty || (hasBoth && remembered != DualDeleteMode.serverOnly);
+
   return ActionItem(
     icon: Icons.delete_outline,
-    iconWidget: _DeleteIcon(server: selection.hasServer, device: selection.hasDevice),
+    iconWidget: _DeleteIcon(server: showServer, device: showDevice),
     label: label,
     onAction: () async => run(await SmartDeleteStore(ref.read(driftProvider)).load()),
     onSecondaryAction: selection.both.isEmpty
@@ -133,6 +146,7 @@ ActionItem? forkSmartDeleteItem(
               return;
             }
             await store.save(chosen);
+            ref.invalidate(_dualModeProvider);
             await run(chosen);
           },
   );
@@ -160,21 +174,30 @@ Future<void> _run(
   );
   final trashServer = plan.trashServerIds;
 
+  // "Server only" is an explicit request about the server: those photos are trashed first, and declining Android's
+  // prompt for a phone-only photo in the same selection does not cancel it. In every other mode the phone prompt comes
+  // first, so declining it cancels everything (as upstream does).
+  final serverFirst = mode == DualDeleteMode.serverOnly;
+
   try {
-    // 1. The phone copies first (like upstream): if you decline Android's prompt, nothing else happens.
     var deviceCount = 0;
-    if (plan.deleteLocalIds.isNotEmpty) {
-      deviceCount = await cleanupLocal(context, ref, plan.deleteLocalIds, isLocalOnly: selection.deviceOnly.isNotEmpty);
-      if (deviceCount <= 0) {
-        return;
-      }
-      // A photo that left the phone cannot stay on the "do not back up" list.
-      await photoState.onLeftPhone(plan.clearExclusionFor);
+    if (serverFirst && trashServer.isNotEmpty) {
+      await assetService.trash(trashServer);
     }
 
-    // 2. The server. Deleting never excludes a photo from backup: it waits in the trash, and only when it leaves the
-    //    trash while still on the phone does it get excluded (see PhotoStateService).
-    if (trashServer.isNotEmpty) {
+    if (plan.deleteLocalIds.isNotEmpty) {
+      deviceCount = await cleanupLocal(context, ref, plan.deleteLocalIds, isLocalOnly: selection.deviceOnly.isNotEmpty);
+      if (deviceCount > 0) {
+        // A photo that left the phone cannot stay on the "do not back up" list.
+        await photoState.onLeftPhone(plan.clearExclusionFor);
+      } else if (!(serverFirst && trashServer.isNotEmpty)) {
+        return;
+      }
+    }
+
+    // Deleting never excludes a photo from backup: it waits in the trash, and only when it leaves the trash while
+    // still on the phone does it get excluded (see PhotoStateService).
+    if (!serverFirst && trashServer.isNotEmpty) {
       await assetService.trash(trashServer);
     }
 
@@ -202,7 +225,8 @@ Future<void> _run(
   }
 }
 
-/// A trash can with a small cloud (server) and/or phone (device) in the corner.
+/// A trash can with a small cloud (server) and/or phone (device) in the corner. Same size and box as the other
+/// action icons so it lines up with them.
 class _DeleteIcon extends StatelessWidget {
   final bool server;
   final bool device;
@@ -211,23 +235,26 @@ class _DeleteIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = IconTheme.of(context).size ?? 24;
+    const size = ImmichIconSize.md;
     Widget badge(IconData icon) => Container(
-      width: size * 0.55,
-      height: size * 0.55,
-      decoration: const BoxDecoration(color: Colors.black87, shape: BoxShape.circle),
-      child: Icon(icon, size: size * 0.38, color: Colors.white),
+      width: size * 0.6,
+      height: size * 0.6,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        shape: BoxShape.circle,
+        border: Border.all(color: Theme.of(context).colorScheme.surface, width: 1),
+      ),
+      child: Icon(icon, size: size * 0.42, color: Theme.of(context).colorScheme.onSurface),
     );
-    return SizedBox(
-      width: size * 1.3,
-      height: size,
+    return SizedBox.square(
+      dimension: size,
       child: Stack(
         clipBehavior: Clip.none,
         alignment: Alignment.center,
         children: [
-          Icon(Icons.delete_outline, size: size),
-          if (server) Positioned(right: -size * 0.05, bottom: -size * 0.1, child: badge(Icons.cloud)),
-          if (device) Positioned(left: -size * 0.05, bottom: -size * 0.1, child: badge(Icons.smartphone)),
+          const Icon(Icons.delete_outline, size: size),
+          if (server) Positioned(right: -size * 0.2, bottom: -size * 0.15, child: badge(Icons.cloud)),
+          if (device) Positioned(left: -size * 0.2, bottom: -size * 0.15, child: badge(Icons.smartphone)),
         ],
       ),
     );

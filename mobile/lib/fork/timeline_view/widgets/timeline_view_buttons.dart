@@ -117,7 +117,79 @@ class TimelineViewButtons extends ConsumerWidget {
               ),
           ],
         ),
+        if (surface.hasFilter)
+          IconButton(
+            tooltip: 'Filter photos',
+            icon: Icon(
+              prefs.filter == TimelineFilter.defaults ? Icons.filter_list_rounded : Icons.filter_alt_rounded,
+              color: iconColor,
+              shadows: iconShadows,
+            ),
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              builder: (_) => _FilterSheet(surface: surface),
+            ),
+          ),
       ],
+    );
+  }
+}
+
+/// Check boxes for the kinds of photos to show. Changes apply immediately.
+class _FilterSheet extends ConsumerWidget {
+  final TimelineViewSurface surface;
+
+  const _FilterSheet({required this.surface});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final filter = ref.watch(
+      timelineViewPrefsProvider.select(
+        (value) => (value.valueOrNull ?? TimelineViewPrefsState.defaults).forSurface(surface).filter,
+      ),
+    );
+    final notifier = ref.read(timelineViewPrefsProvider.notifier);
+    final photosTab = surface == TimelineViewSurface.main;
+
+    Widget option(String title, String subtitle, bool value, TimelineFilter Function(bool) change) => CheckboxListTile(
+      value: value,
+      title: Text(title),
+      subtitle: Text(subtitle),
+      onChanged: (v) => notifier.setFilter(surface, change(v ?? false)),
+    );
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text('Show photos that are', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            option('Synced', 'On the server and on this phone', filter.synced, (v) => filter.copyWith(synced: v)),
+            option('Server only', 'On the server, not on this phone', filter.serverOnly, (v) => filter.copyWith(serverOnly: v)),
+            if (photosTab) ...[
+              option(
+                'Device only',
+                'On this phone, waiting to be backed up',
+                filter.deviceOnly,
+                (v) => filter.copyWith(deviceOnly: v),
+              ),
+              option(
+                'Excluded',
+                'On this phone, kept out of backup on purpose',
+                filter.excluded,
+                (v) => filter.copyWith(excluded: v),
+              ),
+            ],
+            option('In trash', 'Deleted on the server, shown with a trash icon', filter.trashed, (v) => filter.copyWith(trashed: v)),
+            if (filter != TimelineFilter.defaults)
+              TextButton(onPressed: () => notifier.setFilter(surface, TimelineFilter.defaults), child: const Text('Reset')),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
     );
   }
 }

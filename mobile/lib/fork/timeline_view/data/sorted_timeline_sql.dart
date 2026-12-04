@@ -42,14 +42,14 @@ class SortedTimelineSql {
     TimelineSortField.modified => 'rae.updated_at',
     TimelineSortField.added => 'COALESCE(rae.uploaded_at, rae.created_at)',
     TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
-    TimelineSortField.taken => throw ArgumentError('The default sort uses the upstream query, not SortedTimelineSql'),
+    TimelineSortField.taken => throw ArgumentError('Date taken is handled by _remoteDay/_remoteOrder'),
   };
 
   static String _localTimestamp(TimelineSortField sort) => switch (sort) {
     TimelineSortField.modified => 'lae.updated_at',
     TimelineSortField.added => 'lae.created_at',
     TimelineSortField.size => throw ArgumentError('File size is not a date; see _isSize'),
-    TimelineSortField.taken => throw ArgumentError('The default sort uses the upstream query, not SortedTimelineSql'),
+    TimelineSortField.taken => throw ArgumentError('Date taken is handled by _localDay/_localOrder'),
   };
 
   static bool _isSize(TimelineSortField sort) => sort == TimelineSortField.size;
@@ -60,11 +60,65 @@ class SortedTimelineSql {
   static const String _localSizeOrder = '-1'; // device-only photos have no known size: last
   static const String _sizeJoin = 'LEFT JOIN remote_exif_entity ex ON ex.asset_id = rae.id';
 
-  static String _remoteDay(TimelineSortField sort) => _isSize(sort) ? _sizeDay : _day(_remoteTimestamp(sort));
-  static String _localDay(TimelineSortField sort) => _isSize(sort) ? _sizeDay : _day(_localTimestamp(sort));
-  static String _remoteOrder(TimelineSortField sort) =>
-      _isSize(sort) ? _remoteSizeOrder : _order(_remoteTimestamp(sort));
-  static String _localOrder(TimelineSortField sort) => _isSize(sort) ? _localSizeOrder : _order(_localTimestamp(sort));
+  // Date taken (used when a filter is active, since upstream's query cannot filter): the stored `group_date` day and
+  // `created_at`, exactly what upstream's own query orders by.
+  static bool _isTaken(TimelineSortField sort) => sort == TimelineSortField.taken;
+
+  static String _remoteDay(TimelineSortField sort) => _isSize(sort)
+      ? _sizeDay
+      : _isTaken(sort)
+      ? 'rae.group_date'
+      : _day(_remoteTimestamp(sort));
+  static String _localDay(TimelineSortField sort) => _isSize(sort)
+      ? _sizeDay
+      : _isTaken(sort)
+      ? 'lae.group_date'
+      : _day(_localTimestamp(sort));
+  static String _remoteOrder(TimelineSortField sort) => _isSize(sort)
+      ? _remoteSizeOrder
+      : _isTaken(sort)
+      ? _order('rae.created_at')
+      : _order(_remoteTimestamp(sort));
+  static String _localOrder(TimelineSortField sort) => _isSize(sort)
+      ? _localSizeOrder
+      : _isTaken(sort)
+      ? _order('lae.created_at')
+      : _order(_localTimestamp(sort));
+
+  // A phone photo with the same checksum exists.
+  static const String _hasPhoneCopy = 'EXISTS (SELECT 1 FROM local_asset_entity lx WHERE lx.checksum = rae.checksum)';
+
+  // Checksums on the "do not back up" list (a JSON row in the settings table, see backup_exclusions).
+  static const String _excludedSet =
+      r"(SELECT json_extract(j.value, '$.c') FROM settings s, json_each(s.value, '$.items') j "
+      r"WHERE s.key = 'fork.backup_exclusions' AND json_extract(j.value, '$.c') IS NOT NULL)";
+
+  /// The server-side states to show: live and on the phone too (synced), live and server only, and/or in the trash.
+  static String _remoteState(TimelineFilter filter) {
+    final parts = <String>[];
+    if (filter.synced || filter.serverOnly) {
+      final copy = filter.synced && filter.serverOnly ? '' : (filter.synced ? ' AND $_hasPhoneCopy' : ' AND NOT $_hasPhoneCopy');
+      parts.add('(rae.deleted_at IS NULL$copy)');
+    }
+    if (filter.trashed) {
+      parts.add('rae.deleted_at IS NOT NULL');
+    }
+    return parts.isEmpty ? '0' : '(${parts.join(' OR ')})';
+  }
+
+  /// Phone-only states to show: waiting to upload and/or excluded.
+  static String _localState(TimelineFilter filter) {
+    if (filter.deviceOnly && filter.excluded) {
+      return '1';
+    }
+    if (filter.excluded) {
+      return 'lae.checksum IN $_excludedSet';
+    }
+    if (filter.deviceOnly) {
+      return '(lae.checksum IS NULL OR lae.checksum NOT IN $_excludedSet)';
+    }
+    return '0';
+  }
 
   // Local calendar day as YYYY-MM-DD. The COALESCE keeps a malformed timestamp from producing a NULL bucket.
   static String _day(String timestamp) => "COALESCE(date($timestamp, 'localtime'), '1970-01-01')";
@@ -77,17 +131,18 @@ class SortedTimelineSql {
     return '(${List.filled(ids.length, '?').join(', ')})';
   }
 
-  static String _remoteMainFilter(List<String> userIds, List<Variable> variables) =>
+  static String _remoteMainFilter(List<String> userIds, List<Variable> variables, TimelineFilter filter) =>
       '''
-rae.deleted_at IS NULL
+${_remoteState(filter)}
 AND rae.visibility = 0
 AND rae.owner_id IN ${_inList(userIds, variables)}
 AND rae.group_date IS NOT NULL
 AND (rae.stack_id IS NULL OR rae.id = se.primary_asset_id)''';
 
-  static String _localMainFilter(List<String> userIds, List<Variable> variables) =>
+  static String _localMainFilter(List<String> userIds, List<Variable> variables, TimelineFilter filter) =>
       '''
-NOT EXISTS (
+${_localState(filter)}
+AND NOT EXISTS (
   SELECT 1 FROM remote_asset_entity rae2
   WHERE rae2.checksum = lae.checksum AND rae2.owner_id IN ${_inList(userIds, variables)}
 )
@@ -104,10 +159,14 @@ AND NOT EXISTS (
 AND lae.group_date IS NOT NULL''';
 
   /// Day buckets (`asset_count`, `bucket_date`) for the main timeline, newest first.
-  static SqlStatement mainBuckets(List<String> userIds, TimelineSortField sort) {
+  static SqlStatement mainBuckets(
+    List<String> userIds,
+    TimelineSortField sort, [
+    TimelineFilter filter = TimelineFilter.defaults,
+  ]) {
     final variables = <Variable>[];
-    final remoteFilter = _remoteMainFilter(userIds, variables);
-    final localFilter = _localMainFilter(userIds, variables);
+    final remoteFilter = _remoteMainFilter(userIds, variables, filter);
+    final localFilter = _localMainFilter(userIds, variables, filter);
     final sql =
         '''
 SELECT COUNT(*) AS asset_count, sort_day AS bucket_date
@@ -130,10 +189,14 @@ ORDER BY sort_day DESC''';
   ///
   /// Returned whole (ids only, so it is small) and cached by the caller; pages are then slices of that list. This
   /// avoids re-sorting the entire library for every page request, which a LIMIT/OFFSET query would do.
-  static SqlStatement mainAssetOrder(List<String> userIds, TimelineSortField sort) {
+  static SqlStatement mainAssetOrder(
+    List<String> userIds,
+    TimelineSortField sort, [
+    TimelineFilter filter = TimelineFilter.defaults,
+  ]) {
     final variables = <Variable>[];
-    final remoteFilter = _remoteMainFilter(userIds, variables);
-    final localFilter = _localMainFilter(userIds, variables);
+    final remoteFilter = _remoteMainFilter(userIds, variables, filter);
+    final localFilter = _localMainFilter(userIds, variables, filter);
     final sql =
         '''
 SELECT kind, id
@@ -161,21 +224,31 @@ ORDER BY sort_day DESC, sort_ts DESC, id DESC''';
   }
 
   /// Day buckets for a remote album. [ascending] follows the album's own order setting.
-  static SqlStatement albumBuckets(String albumId, TimelineSortField sort, {required bool ascending}) {
+  static SqlStatement albumBuckets(
+    String albumId,
+    TimelineSortField sort, {
+    required bool ascending,
+    TimelineFilter filter = TimelineFilter.defaults,
+  }) {
     final direction = ascending ? 'ASC' : 'DESC';
     final sql =
         '''
 SELECT COUNT(*) AS asset_count, ${_remoteDay(sort)} AS bucket_date
 FROM remote_asset_entity rae
 INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
-WHERE rae.deleted_at IS NULL AND raa.album_id = ?
+WHERE ${_remoteState(filter)} AND raa.album_id = ?
 GROUP BY bucket_date
 ORDER BY bucket_date $direction''';
     return SqlStatement(sql, [Variable.withString(albumId)]);
   }
 
   /// Every asset key of a remote album in the same order as [albumBuckets] (see [mainAssetOrder] for why it is whole).
-  static SqlStatement albumAssetOrder(String albumId, TimelineSortField sort, {required bool ascending}) {
+  static SqlStatement albumAssetOrder(
+    String albumId,
+    TimelineSortField sort, {
+    required bool ascending,
+    TimelineFilter filter = TimelineFilter.defaults,
+  }) {
     // File size is always largest first, whatever the album's own date order is.
     final direction = ascending && !_isSize(sort) ? 'ASC' : 'DESC';
     final sql =
@@ -184,7 +257,7 @@ SELECT 'r' AS kind, rae.id AS id
 FROM remote_asset_entity rae
 ${_isSize(sort) ? _sizeJoin : ''}
 INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
-WHERE rae.deleted_at IS NULL AND raa.album_id = ?
+WHERE ${_remoteState(filter)} AND raa.album_id = ?
 ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.id $direction''';
     return SqlStatement(sql, [Variable.withString(albumId)]);
   }

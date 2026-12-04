@@ -78,13 +78,94 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
   };
 }
 
+/// Which kinds of photos a screen shows (Photos tab and cloud albums only; see [TimelineViewSurface.hasFilter]).
+///
+/// - synced: on the server and on this phone
+/// - serverOnly: on the server only
+/// - deviceOnly: on this phone only, waiting to be backed up (Photos tab only)
+/// - excluded: on this phone and on the "do not back up" list (Photos tab only)
+/// - trashed: in the server trash
+@immutable
+class TimelineFilter {
+  final bool synced;
+  final bool serverOnly;
+  final bool deviceOnly;
+  final bool excluded;
+  final bool trashed;
+
+  const TimelineFilter({
+    this.synced = true,
+    this.serverOnly = true,
+    this.deviceOnly = true,
+    this.excluded = true,
+    this.trashed = false,
+  });
+
+  /// What the app showed before filters existed (trashed photos hidden).
+  static const TimelineFilter defaults = TimelineFilter();
+
+  TimelineFilter copyWith({bool? synced, bool? serverOnly, bool? deviceOnly, bool? excluded, bool? trashed}) =>
+      TimelineFilter(
+        synced: synced ?? this.synced,
+        serverOnly: serverOnly ?? this.serverOnly,
+        deviceOnly: deviceOnly ?? this.deviceOnly,
+        excluded: excluded ?? this.excluded,
+        trashed: trashed ?? this.trashed,
+      );
+
+  Map<String, Object?> toJson() => {
+    'synced': synced,
+    'serverOnly': serverOnly,
+    'deviceOnly': deviceOnly,
+    'excluded': excluded,
+    'trashed': trashed,
+  };
+
+  factory TimelineFilter.fromJson(Object? json) {
+    if (json is! Map) {
+      return defaults;
+    }
+    bool read(String key, bool fallback) => json[key] is bool ? json[key] as bool : fallback;
+    return TimelineFilter(
+      synced: read('synced', defaults.synced),
+      serverOnly: read('serverOnly', defaults.serverOnly),
+      deviceOnly: read('deviceOnly', defaults.deviceOnly),
+      excluded: read('excluded', defaults.excluded),
+      trashed: read('trashed', defaults.trashed),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TimelineFilter &&
+          other.synced == synced &&
+          other.serverOnly == serverOnly &&
+          other.deviceOnly == deviceOnly &&
+          other.excluded == excluded &&
+          other.trashed == trashed);
+
+  @override
+  int get hashCode => Object.hash(synced, serverOnly, deviceOnly, excluded, trashed);
+}
+
+extension TimelineViewSurfaceFilter on TimelineViewSurface {
+  /// Screens that have the filter button.
+  bool get hasFilter => this == TimelineViewSurface.main || this == TimelineViewSurface.album;
+}
+
 /// Grouping + sort choice for a single screen.
 @immutable
 class TimelineViewPrefs {
   final TimelineGrouping grouping;
   final TimelineSortField sort;
+  final TimelineFilter filter;
 
-  const TimelineViewPrefs({this.grouping = TimelineGrouping.day, this.sort = TimelineSortField.taken});
+  const TimelineViewPrefs({
+    this.grouping = TimelineGrouping.day,
+    this.sort = TimelineSortField.taken,
+    this.filter = TimelineFilter.defaults,
+  });
 
   static const TimelineViewPrefs defaults = TimelineViewPrefs();
 
@@ -94,10 +175,14 @@ class TimelineViewPrefs {
   /// The scrubber's "snap to month" jumps between month boundaries. With no sections there is nothing to snap to.
   bool get snapsToMonth => effectiveGrouping != TimelineGrouping.none;
 
-  TimelineViewPrefs copyWith({TimelineGrouping? grouping, TimelineSortField? sort}) =>
-      TimelineViewPrefs(grouping: grouping ?? this.grouping, sort: sort ?? this.sort);
+  TimelineViewPrefs copyWith({TimelineGrouping? grouping, TimelineSortField? sort, TimelineFilter? filter}) =>
+      TimelineViewPrefs(
+        grouping: grouping ?? this.grouping,
+        sort: sort ?? this.sort,
+        filter: filter ?? this.filter,
+      );
 
-  Map<String, Object?> toJson() => {'grouping': grouping.name, 'sort': sort.name};
+  Map<String, Object?> toJson() => {'grouping': grouping.name, 'sort': sort.name, 'filter': filter.toJson()};
 
   /// Tolerant parsing: anything unknown or malformed falls back to the defaults instead of throwing.
   factory TimelineViewPrefs.fromJson(Object? json) {
@@ -107,18 +192,19 @@ class TimelineViewPrefs {
     return TimelineViewPrefs(
       grouping: TimelineGrouping.values.asNameMap()[json['grouping']] ?? defaults.grouping,
       sort: TimelineSortField.values.asNameMap()[json['sort']] ?? defaults.sort,
+      filter: TimelineFilter.fromJson(json['filter']),
     );
   }
 
   @override
   bool operator ==(Object other) =>
-      identical(this, other) || (other is TimelineViewPrefs && other.grouping == grouping && other.sort == sort);
+      identical(this, other) || (other is TimelineViewPrefs && other.grouping == grouping && other.sort == sort && other.filter == filter);
 
   @override
-  int get hashCode => Object.hash(grouping, sort);
+  int get hashCode => Object.hash(grouping, sort, filter);
 
   @override
-  String toString() => 'TimelineViewPrefs(grouping: ${grouping.name}, sort: ${sort.name})';
+  String toString() => 'TimelineViewPrefs(grouping: ${grouping.name}, sort: ${sort.name}, filter: ${filter.toJson()})';
 }
 
 /// Everything that gets persisted: one [TimelineViewPrefs] per [TimelineViewSurface].

@@ -333,6 +333,17 @@ Rules:
 | `domain/services/background_worker.service.dart` | `reconcile(foreground: false)` before the background backup |
 | `presentation/widgets/images/thumbnail_tile.widget.dart` | excluded badge (`forkExcludedChecksumsProvider`) |
 
+### Timeline filter, trash badge, smart delete round 2
+- **Filter button** (Photos tab and cloud albums, next to group/sort): check boxes for synced, server only, device only, excluded
+  and in trash (albums: synced, server only, in trash). Stored per screen in `fork.timeline_view.prefs` (`filter`). The default
+  (everything except trash) keeps upstream's own query; any other combination uses the fork's SQL
+  (`SortedTimelineSql`, now also able to sort by date taken). It reads the exclusion list from the settings row, so the
+  grid refreshes when the list changes. Trashed photos carry a trash-can badge (`thumbnail_tile.widget.dart`) and are skipped
+  by smart delete (they are not trashed twice).
+- **Smart delete:** the icon follows the remembered choice for photos on both; "server only" trashes the server photos first,
+  so declining Android's prompt for a phone-only photo in the same selection no longer cancels it. The icon uses the same
+  size/box as the other action icons.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
