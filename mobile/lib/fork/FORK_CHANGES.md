@@ -343,7 +343,10 @@ Rules:
   badge (`thumbnail_tile.widget.dart`) and are skipped by smart delete.
 - **Device screens** (`local_timeline.page.dart` hook) now offer date taken and date modified, answered by
   `SortedTimelineSql.deviceBuckets/deviceAssetOrder` (ids only, cached, pages hydrated; server links looked up per page).
-- The three view buttons are compact (34 wide) so the Immich logo in the app bar keeps its size.
+- **One "View" button** (tune icon) replaces the separate group / sort / filter buttons on every screen that had them. It opens a
+  short menu (Group, Sort, Filter; only the entries the screen had before). Group and Sort then show the same checked lists
+  as before just under the button; Filter opens the check-box sheet (funnel icon). One standard-size icon keeps the Immich
+  logo's room in the app bar.
 - **Smart delete:** the icon follows the remembered choice for photos on both; "server only" trashes the server photos first,
   so declining Android's prompt for a phone-only photo in the same selection no longer cancels it. The icon uses the same
   size/box as the other action icons.

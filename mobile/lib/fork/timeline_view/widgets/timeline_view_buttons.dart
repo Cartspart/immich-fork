@@ -33,7 +33,7 @@ Widget timelineViewMainAppBar() => const ImmichSliverAppBar(
 );
 
 /// The "group by" and "sort by" buttons shown in a screen's app bar.
-class TimelineViewButtons extends ConsumerWidget {
+class TimelineViewButtons extends ConsumerStatefulWidget {
   final TimelineViewSurface surface;
 
   /// Album screens draw their action icons white-with-shadow over the cover image and fade to the theme color on
@@ -45,6 +45,9 @@ class TimelineViewButtons extends ConsumerWidget {
   const TimelineViewButtons.main({super.key}) : surface = TimelineViewSurface.main, followAlbumAppBarStyle = false;
 
   const TimelineViewButtons.albumAppBar({super.key}) : surface = TimelineViewSurface.album, followAlbumAppBarStyle = true;
+
+  @override
+  ConsumerState<TimelineViewButtons> createState() => _TimelineViewButtonsState();
 
   // Same math as the album kebab menu, so the icons fade in lockstep with the other album actions.
   static double _scrollProgress(FlexibleSpaceBarSettings? settings) {
@@ -58,8 +61,16 @@ class TimelineViewButtons extends ConsumerWidget {
     return (1.0 - (settings.currentExtent - settings.minExtent) / deltaExtent).clamp(0.0, 1.0);
   }
 
+}
+
+class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
+  final GlobalKey _buttonKey = GlobalKey();
+
+  TimelineViewSurface get surface => widget.surface;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final followAlbumAppBarStyle = widget.followAlbumAppBarStyle;
     final prefs = ref.watch(
       timelineViewPrefsProvider.select(
         (value) => (value.valueOrNull ?? TimelineViewPrefsState.defaults).forSurface(surface),
@@ -70,7 +81,7 @@ class TimelineViewButtons extends ConsumerWidget {
     Color? iconColor = context.primaryColor;
     List<Shadow>? iconShadows;
     if (followAlbumAppBarStyle) {
-      final progress = _scrollProgress(context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>());
+      final progress = TimelineViewButtons._scrollProgress(context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>());
       iconColor = Color.lerp(Colors.white, context.primaryColor, progress);
       iconShadows = [
         if (progress < 0.95)
@@ -80,65 +91,102 @@ class TimelineViewButtons extends ConsumerWidget {
       ];
     }
 
-    // Compact buttons (34 wide instead of 48): three of them plus upstream's own actions otherwise squeeze the logo
-    // in the photos tab's app bar.
-    Widget compact(IconData icon) => SizedBox(
-      width: _buttonWidth,
-      height: 40,
-      child: Icon(icon, size: 22, color: iconColor, shadows: iconShadows),
-    );
+    final hasSort = surface.allowedSorts.length > 1;
+    final filterActive = prefs.filter != TimelineFilter.defaults;
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        PopupMenuButton<TimelineGrouping>(
-          tooltip: 'Group photos',
-          padding: EdgeInsets.zero,
-          onSelected: (grouping) => notifier.setGrouping(surface, grouping),
-          itemBuilder: (context) => [
-            PopupMenuItem<TimelineGrouping>(
-              enabled: false,
-              child: Text(prefs.sort == TimelineSortField.size ? 'Group by (off while sorting by size)' : 'Group by'),
+    // Second step: the same group / sort lists as before, opened just under the View button.
+    Future<void> showChoice<T>({
+      required String title,
+      required List<T> values,
+      required T current,
+      required String Function(T) label,
+      required bool Function(T) enabled,
+      required void Function(T) onPick,
+    }) async {
+      final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
+      final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+      if (box == null || overlay == null || !context.mounted) {
+        return;
+      }
+      final topLeft = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
+      final bottomRight = box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay);
+      final picked = await showMenu<T>(
+        context: context,
+        position: RelativeRect.fromRect(Rect.fromPoints(topLeft, bottomRight), Offset.zero & overlay.size),
+        items: [
+          PopupMenuItem<T>(enabled: false, child: Text(title)),
+          for (final value in values)
+            CheckedPopupMenuItem<T>(
+              enabled: enabled(value),
+              value: value,
+              checked: value == current,
+              child: Text(label(value)),
             ),
-            for (final grouping in TimelineGrouping.values)
-              CheckedPopupMenuItem<TimelineGrouping>(
-                enabled: prefs.sort != TimelineSortField.size,
-                value: grouping,
-                checked: grouping == prefs.grouping,
-                child: Text(_groupingLabels[grouping]!),
-              ),
-          ],
-          child: compact(Icons.calendar_view_month_outlined),
+        ],
+      );
+      if (picked != null) {
+        onPick(picked);
+      }
+    }
+
+    // One button instead of three, so the app bar keeps its room (and the logo its size).
+    return PopupMenuButton<_ViewOption>(
+      key: _buttonKey,
+      tooltip: 'View options',
+      position: PopupMenuPosition.under,
+      icon: Icon(Icons.tune_rounded, color: iconColor, shadows: iconShadows),
+      onSelected: (option) {
+        switch (option) {
+          case _ViewOption.group:
+            showChoice<TimelineGrouping>(
+              title: prefs.sort == TimelineSortField.size ? 'Group by (off while sorting by size)' : 'Group by',
+              values: TimelineGrouping.values,
+              current: prefs.grouping,
+              label: (g) => _groupingLabels[g]!,
+              enabled: (_) => prefs.sort != TimelineSortField.size,
+              onPick: (g) => notifier.setGrouping(surface, g),
+            );
+          case _ViewOption.sort:
+            showChoice<TimelineSortField>(
+              title: 'Sort by',
+              values: TimelineSortField.values.where(surface.allowedSorts.contains).toList(),
+              current: prefs.sort,
+              label: (f) => _sortLabels[f]!,
+              enabled: (_) => true,
+              onPick: (f) => notifier.setSort(surface, f),
+            );
+          case _ViewOption.filter:
+            showModalBottomSheet<void>(context: context, builder: (_) => _FilterSheet(surface: surface));
+        }
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem<_ViewOption>(
+          value: _ViewOption.group,
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.calendar_view_month_outlined),
+            title: Text('Group'),
+          ),
         ),
-        // Screens with a single sort order have nothing to choose, so no button.
-        if (surface.allowedSorts.length > 1)
-          PopupMenuButton<TimelineSortField>(
-            tooltip: 'Sort photos',
-            padding: EdgeInsets.zero,
-            onSelected: (sort) => notifier.setSort(surface, sort),
-            itemBuilder: (context) => [
-              const PopupMenuItem<TimelineSortField>(enabled: false, child: Text('Sort by')),
-              for (final sort in TimelineSortField.values.where(surface.allowedSorts.contains))
-                CheckedPopupMenuItem<TimelineSortField>(
-                  value: sort,
-                  checked: sort == prefs.sort,
-                  child: Text(_sortLabels[sort]!),
-                ),
-            ],
-            child: compact(Icons.sort_rounded),
+        if (hasSort)
+          const PopupMenuItem<_ViewOption>(
+            value: _ViewOption.sort,
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.sort_rounded),
+              title: Text('Sort'),
+            ),
           ),
         if (surface.hasFilter)
-          Tooltip(
-            message: 'Filter photos',
-            child: InkResponse(
-              radius: 22,
-              onTap: () => showModalBottomSheet<void>(
-                context: context,
-                builder: (_) => _FilterSheet(surface: surface),
-              ),
-              child: compact(
-                prefs.filter == TimelineFilter.defaults ? Icons.filter_list_rounded : Icons.filter_alt_rounded,
-              ),
+          PopupMenuItem<_ViewOption>(
+            value: _ViewOption.filter,
+            child: ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.filter_alt_outlined),
+              title: Text(filterActive ? 'Filter (on)' : 'Filter'),
             ),
           ),
       ],
@@ -146,7 +194,7 @@ class TimelineViewButtons extends ConsumerWidget {
   }
 }
 
-const double _buttonWidth = 34;
+enum _ViewOption { group, sort, filter }
 
 /// Check boxes for the kinds of photos to show. Changes apply immediately.
 class _FilterSheet extends ConsumerWidget {
