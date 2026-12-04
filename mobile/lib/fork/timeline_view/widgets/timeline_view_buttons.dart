@@ -1,5 +1,4 @@
-import 'dart:math' show max;
-
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
@@ -82,17 +81,10 @@ class TimelineViewButtons extends ConsumerStatefulWidget {
 }
 
 class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
-  final GlobalKey _buttonKey = GlobalKey();
-
-  // A touch that lands on this button while the menu is open closes the menu (see _showViewMenu); the tap that follows
-  // must not open it again.
-  DateTime _ignoreOpenUntil = DateTime.fromMillisecondsSinceEpoch(0);
-
   TimelineViewSurface get surface => widget.surface;
 
   @override
   Widget build(BuildContext context) {
-    final followAlbumAppBarStyle = widget.followAlbumAppBarStyle;
     final prefs = ref.watch(
       timelineViewPrefsProvider.select(
         (value) => (value.valueOrNull ?? TimelineViewPrefsState.defaults).forSurface(surface),
@@ -102,8 +94,10 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
 
     Color? iconColor = context.primaryColor;
     List<Shadow>? iconShadows;
-    if (followAlbumAppBarStyle) {
-      final progress = TimelineViewButtons._scrollProgress(context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>());
+    if (widget.followAlbumAppBarStyle) {
+      final progress = TimelineViewButtons._scrollProgress(
+        context.dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>(),
+      );
       iconColor = Color.lerp(Colors.white, context.primaryColor, progress);
       iconShadows = [
         if (progress < 0.95)
@@ -113,15 +107,12 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
       ];
     }
 
-    final hasSort = surface.allowedSorts.length > 1;
-    final filterActive = prefs.filter != TimelineFilter.defaults;
-
     void openSheet(Widget Function(BuildContext) builder) {
       showModalBottomSheet<void>(context: context, builder: builder);
     }
 
     final entries = <_MenuEntry>[
-      if (hasSort)
+      if (surface.allowedSorts.length > 1)
         _MenuEntry(
           Icons.sort_rounded,
           'Sort',
@@ -138,7 +129,7 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
       if (surface.hasFilter)
         _MenuEntry(
           Icons.filter_alt_outlined,
-          filterActive ? 'Filter (on)' : 'Filter',
+          prefs.filter != TimelineFilter.defaults ? 'Filter (on)' : 'Filter',
           () => openSheet((_) => _FilterSheet(surface: surface)),
         ),
       _MenuEntry(
@@ -158,21 +149,9 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
     ];
 
     // One button instead of three, so the app bar keeps its room (and the logo its size).
-    return IconButton(
-      key: _buttonKey,
-      tooltip: 'View options',
+    return _ViewMenuButton(
       icon: Icon(Icons.tune_rounded, color: iconColor, shadows: iconShadows),
-      onPressed: () {
-        if (DateTime.now().isBefore(_ignoreOpenUntil)) {
-          return;
-        }
-        _showViewMenu(
-          context,
-          _buttonKey,
-          entries,
-          onTouchOnAnchor: () => _ignoreOpenUntil = DateTime.now().add(const Duration(milliseconds: 600)),
-        );
-      },
+      entries: entries,
     );
   }
 }
@@ -185,101 +164,173 @@ class _MenuEntry {
   const _MenuEntry(this.icon, this.label, this.onTap);
 }
 
-/// A small menu under [anchorKey] that closes the moment a finger touches anywhere else (not when it is lifted, as a
-/// normal popup does), while that touch still goes through to what is underneath, so starting to scroll the photos
-/// dismisses it and scrolls at once.
-void _showViewMenu(
-  BuildContext context,
-  GlobalKey anchorKey,
-  List<_MenuEntry> entries, {
-  required VoidCallback onTouchOnAnchor,
-}) {
-  final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
-  final overlay = Overlay.of(context, rootOverlay: true);
-  final overlayBox = overlay.context.findRenderObject() as RenderBox?;
-  if (box == null || overlayBox == null) {
-    return;
-  }
-  final anchor = box.localToGlobal(Offset.zero, ancestor: overlayBox) & box.size;
-  final theme = Theme.of(context);
+/// The View button and its drop-down menu.
+///
+/// The button is an ordinary [IconButton] that toggles the menu, so pressing it while the menu is open closes it with
+/// the same animation, and it can be tapped as fast as you like (the animation just reverses from where it is).
+///
+/// While the menu is open a transparent layer above the screen watches (never blocks) touches: the menu closes when a
+/// touch drags past the scroll slop (start scrolling the gallery) or when a touch completes anywhere outside the menu.
+/// Touches that start on the button itself are left to the button, which is what makes the toggle work.
+class _ViewMenuButton extends StatefulWidget {
+  final Widget icon;
+  final List<_MenuEntry> entries;
 
-  late final OverlayEntry entry;
-  var closed = false;
-  void close() {
-    if (!closed) {
-      closed = true;
-      entry.remove();
+  const _ViewMenuButton({required this.icon, required this.entries});
+
+  @override
+  State<_ViewMenuButton> createState() => _ViewMenuButtonState();
+}
+
+class _ViewMenuButtonState extends State<_ViewMenuButton> with SingleTickerProviderStateMixin {
+  final OverlayPortalController _portal = OverlayPortalController();
+  final LayerLink _link = LayerLink();
+  final GlobalKey _buttonKey = GlobalKey();
+  late final AnimationController _animation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+    reverseDuration: const Duration(milliseconds: 120),
+  )..addStatusListener(_onStatus);
+
+  // The one pointer being watched for a "full press outside", and where it went down.
+  int? _watchedPointer;
+  Offset _watchedStart = Offset.zero;
+
+  bool get _isOpen => _animation.status == AnimationStatus.forward || _animation.status == AnimationStatus.completed;
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && _portal.isShowing) {
+      _portal.hide();
     }
   }
 
-  entry = OverlayEntry(
-    builder: (_) => Stack(
+  void _toggle() => _isOpen ? _close() : _open();
+
+  void _open() {
+    if (!_portal.isShowing) {
+      _portal.show();
+    }
+    _animation.forward();
+  }
+
+  void _close() {
+    _watchedPointer = null;
+    _animation.reverse();
+  }
+
+  bool _onButton(Offset globalPosition) {
+    final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
+    return box != null && box.hasSize && (box.localToGlobal(Offset.zero) & box.size).contains(globalPosition);
+  }
+
+  void _pointerDown(PointerDownEvent event) {
+    // Only an outside touch that starts while the menu is open counts; the button handles its own.
+    _watchedPointer = _isOpen && !_onButton(event.position) ? event.pointer : null;
+    _watchedStart = event.position;
+  }
+
+  void _pointerMove(PointerMoveEvent event) {
+    if (event.pointer == _watchedPointer && (event.position - _watchedStart).distance > kTouchSlop) {
+      _close();
+    }
+  }
+
+  void _pointerUp(PointerUpEvent event) {
+    if (event.pointer == _watchedPointer) {
+      _close();
+    }
+  }
+
+  @override
+  void dispose() {
+    _animation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OverlayPortal.targetsRootOverlay(
+      controller: _portal,
+      overlayChildBuilder: _buildMenu,
+      child: CompositedTransformTarget(
+        link: _link,
+        child: IconButton(
+          key: _buttonKey,
+          tooltip: 'View options',
+          icon: widget.icon,
+          onPressed: _toggle,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMenu(BuildContext context) {
+    final theme = Theme.of(context);
+    final curved = CurvedAnimation(parent: _animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+
+    return Stack(
       children: [
-        // Translucent: it sees the touch, then lets it carry on to the screen below.
+        // Translucent: it sees every touch and lets it carry on to the screen below.
         Positioned.fill(
           child: Listener(
             behavior: HitTestBehavior.translucent,
-            onPointerDown: (event) {
-              // Touching the View button itself closes the menu and nothing more (no re-open on release).
-              if (anchor.contains(overlayBox.globalToLocal(event.position))) {
-                onTouchOnAnchor();
-              }
-              close();
-            },
+            onPointerDown: _pointerDown,
+            onPointerMove: _pointerMove,
+            onPointerUp: _pointerUp,
+            onPointerCancel: (_) => _watchedPointer = null,
           ),
         ),
-        Positioned(
-          top: anchor.bottom,
-          right: max(8.0, overlayBox.size.width - anchor.right),
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
-            // Fades and grows from the button's corner, like a normal popup menu.
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 160),
-              curve: Curves.easeOutCubic,
-              builder: (context, t, child) => Opacity(
-                opacity: t,
-                child: Transform.scale(scale: 0.85 + 0.15 * t, alignment: Alignment.topRight, child: child),
-              ),
-              child: Material(
-              elevation: 4,
-              color: theme.colorScheme.surfaceContainer,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: IntrinsicWidth(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final e in entries)
-                      InkWell(
-                        onTap: () {
-                          close();
-                          e.onTap();
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                          child: Row(
-                            children: [
-                              Icon(e.icon, size: 22),
-                              const SizedBox(width: 14),
-                              Text(e.label, style: theme.textTheme.bodyLarge),
-                            ],
+        CompositedTransformFollower(
+          link: _link,
+          showWhenUnlinked: false,
+          targetAnchor: Alignment.bottomRight,
+          followerAnchor: Alignment.topRight,
+          child: Align(
+            alignment: Alignment.topRight,
+            child: FadeTransition(
+              opacity: curved,
+              // Grows from (and shrinks back into) the button's corner, like a normal popup menu.
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.85, end: 1).animate(curved),
+                alignment: Alignment.topRight,
+                child: Material(
+                  elevation: 4,
+                  color: theme.colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(12),
+                  clipBehavior: Clip.antiAlias,
+                  child: IntrinsicWidth(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final e in widget.entries)
+                          InkWell(
+                            onTap: () {
+                              _close();
+                              e.onTap();
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                              child: Row(
+                                children: [
+                                  Icon(e.icon, size: 22),
+                                  const SizedBox(width: 14),
+                                  Text(e.label, style: theme.textTheme.bodyLarge),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            ),
             ),
           ),
         ),
       ],
-    ),
-  );
-  overlay.insert(entry);
+    );
+  }
 }
 
 /// A single-choice list in a bottom sheet. Picking an option applies it and closes the sheet.

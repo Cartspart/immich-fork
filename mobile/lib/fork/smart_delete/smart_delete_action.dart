@@ -1,12 +1,11 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' hide Column;
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
-import 'package:immich_mobile/data/db/main/table/app/settings.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/fork/common/fork_settings_store.dart';
 import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
 import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
 import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
@@ -20,30 +19,18 @@ import 'package:immich_mobile/services/toast.service.dart';
 import 'package:immich_mobile/utils/error_handler.dart';
 import 'package:immich_ui/immich_ui.dart' show ImmichIconSize;
 
-/// Remembers the last choice for photos that are on both, as one row in the `settings` table.
-class SmartDeleteStore {
+/// Remembers the last choice for photos that are on both (stored as the mode's name).
+class SmartDeleteStore extends ForkSettingsStore<DualDeleteMode> {
   static const String settingsKey = 'fork.smart_delete.dual_mode';
 
-  final Drift _db;
-
-  const SmartDeleteStore(this._db);
-
-  Future<DualDeleteMode> load() async {
-    try {
-      final row = await (_db.select(_db.settingsEntity)..where((t) => t.key.equals(settingsKey))).getSingleOrNull();
-      return DualDeleteMode.values.firstWhere((m) => m.name == row?.value, orElse: () => DualDeleteMode.both);
-    } catch (_) {
-      return DualDeleteMode.both;
-    }
-  }
-
-  Future<void> save(DualDeleteMode mode) {
-    return _db
-        .into(_db.settingsEntity)
-        .insertOnConflictUpdate(
-          SettingsEntityCompanion.insert(key: settingsKey, value: Value(mode.name), updatedAt: Value(DateTime.now())),
-        );
-  }
+  SmartDeleteStore(Drift db)
+    : super.raw(
+        db,
+        settingsKey,
+        decode: (raw) => DualDeleteMode.values.firstWhere((m) => m.name == raw, orElse: () => DualDeleteMode.both),
+        encode: (mode) => mode.name,
+        fallback: DualDeleteMode.both,
+      );
 }
 
 typedef _Both = ({String remoteId, String localId, String? checksum});

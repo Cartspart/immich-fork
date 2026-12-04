@@ -358,6 +358,16 @@ Rules:
   so declining Android's prompt for a phone-only photo in the same selection no longer cancels it. The icon uses the same
   size/box as the other action icons.
 
+- **Shared settings store (cleanup):** `fork/common/fork_settings_store.dart` (`ForkSettingsStore<T>`) is the single place that
+  reads/writes a fork value as one row of the existing `settings` table (missing/corrupt row -> fallback). The six per-feature
+  stores (`TimelineViewPrefsStore`, `DeviceAlbumSortStore`, `BackupExclusionStore`, `AlbumSorterStore`, `WatchStore`,
+  `SmartDeleteStore`) are thin subclasses; keys and stored formats are unchanged, so existing data keeps working and the
+  `backup.repository.dart` hook is untouched.
+- **View menu rewrite:** `_ViewMenuButton` (timeline_view_buttons.dart) uses `OverlayPortal` + `AnimationController`. The View
+  button simply toggles the menu (open and close both animate and can be tapped rapidly; no timing hacks). A transparent layer
+  closes the menu when a touch drags past the scroll slop or completes outside the menu; touches on the button itself are left
+  to the button.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
