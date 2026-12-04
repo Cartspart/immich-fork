@@ -4,7 +4,7 @@ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart
 
 void main() {
   test('filter round trips and tolerates garbage', () {
-    const f = TimelineFilter(synced: false, trashed: true, excluded: false);
+    const f = TimelineFilter(synced: false, trashed: true, deviceOnly: false);
     expect(TimelineFilter.fromJson(f.toJson()), f);
     expect(TimelineFilter.fromJson(null), TimelineFilter.defaults);
     expect(TimelineFilter.fromJson({'synced': 'yes'}), TimelineFilter.defaults);
@@ -31,18 +31,28 @@ void main() {
       expect(main(const TimelineFilter(trashed: true)), contains('rae.deleted_at IS NOT NULL'));
     });
 
-    test('excluded / device only use the exclusion list', () {
-      expect(main(const TimelineFilter(excluded: false)), contains('NOT IN'));
-      expect(main(const TimelineFilter(deviceOnly: false)), contains('fork.backup_exclusions'));
+    test('device only covers waiting and excluded alike: no exclusion lookup', () {
+      expect(main(const TimelineFilter(deviceOnly: false)), contains('0\nAND NOT EXISTS'));
+      expect(main(TimelineFilter.defaults), isNot(contains('fork.backup_exclusions')));
     });
 
     test('nothing selected shows nothing', () {
-      final sql = main(const TimelineFilter(synced: false, serverOnly: false, deviceOnly: false, excluded: false));
+      final sql = main(const TimelineFilter(synced: false, serverOnly: false, deviceOnly: false));
       expect(sql, contains('0\nAND'));
     });
 
     test('date taken uses group_date', () {
       expect(main(const TimelineFilter(trashed: true)), contains('rae.group_date AS sort_day'));
+    });
+
+    test('device screens', () {
+      final both = SortedTimelineSql.deviceAssetOrder('a', TimelineSortField.modified, TimelineFilter.defaults).sql;
+      expect(both, contains('WHERE 1 ORDER BY'));
+      expect(both, contains('lae.updated_at'));
+      final synced = SortedTimelineSql.deviceBuckets(null, TimelineSortField.taken, const TimelineFilter(deviceOnly: false)).sql;
+      expect(synced, contains('WHERE EXISTS'));
+      final device = SortedTimelineSql.deviceBuckets(null, TimelineSortField.taken, const TimelineFilter(synced: false)).sql;
+      expect(device, contains('WHERE NOT EXISTS'));
     });
 
     test('album trashed', () {

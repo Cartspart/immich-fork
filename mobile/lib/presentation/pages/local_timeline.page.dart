@@ -27,6 +27,9 @@ class LocalTimelinePage extends StatelessWidget {
             ref,
             isRecents ? TimelineViewSurface.recents : TimelineViewSurface.localAlbum,
             (repo, by) => isRecents ? RecentsTimelineQuery(repo.attachedDatabase).query : repo.localAlbum(album.id, by),
+            // FORK(photo-state): date modified and the synced / device-only filter are answered by the fork's SQL
+            sqlSorted: (queries, sort) => queries.device(isRecents ? null : album.id, sort),
+            filteredSql: (queries, sort, filter) => queries.device(isRecents ? null : album.id, sort, filter: filter),
           ); // FORK(timeline-view)
           ref.onDispose(timelineService.dispose);
           return timelineService;

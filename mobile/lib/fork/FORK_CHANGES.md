@@ -331,15 +331,19 @@ Rules:
 | `presentation/actions/restore.action.dart` | `reconcile()` after a restore |
 | `services/foreground_upload.service.dart` | `forkOnUploaded` -> `PhotoStateService.onUploaded` |
 | `domain/services/background_worker.service.dart` | `reconcile(foreground: false)` before the background backup |
-| `presentation/widgets/images/thumbnail_tile.widget.dart` | excluded badge (`forkExcludedChecksumsProvider`) |
+| `presentation/widgets/images/thumbnail_tile.widget.dart` | excluded badge (`forkExcludedChecksumsProvider`) and trash badge |
+| `presentation/pages/local_timeline.page.dart` | `sqlSorted` / `filteredSql` for device screens |
 
 ### Timeline filter, trash badge, smart delete round 2
-- **Filter button** (Photos tab and cloud albums, next to group/sort): check boxes for synced, server only, device only, excluded
-  and in trash (albums: synced, server only, in trash). Stored per screen in `fork.timeline_view.prefs` (`filter`). The default
-  (everything except trash) keeps upstream's own query; any other combination uses the fork's SQL
-  (`SortedTimelineSql`, now also able to sort by date taken). It reads the exclusion list from the settings row, so the
-  grid refreshes when the list changes. Trashed photos carry a trash-can badge (`thumbnail_tile.widget.dart`) and are skipped
-  by smart delete (they are not trashed twice).
+- **Filter button** (Photos tab, cloud albums and the device screens, next to group/sort): check boxes plus a "Reset to default"
+  button. Photos tab: synced, server only, device only (= waiting to upload *and* excluded, not told apart), in trash.
+  Cloud albums: synced, server only, in trash. Device screens: synced (has a server record, what the cloud badge shows) and
+  device only. Stored per screen in `fork.timeline_view.prefs` (`filter`). The default keeps upstream's own query; any other
+  combination uses the fork's SQL (`SortedTimelineSql`, which can also sort by date taken). Trashed photos carry a trash-can
+  badge (`thumbnail_tile.widget.dart`) and are skipped by smart delete.
+- **Device screens** (`local_timeline.page.dart` hook) now offer date taken and date modified, answered by
+  `SortedTimelineSql.deviceBuckets/deviceAssetOrder` (ids only, cached, pages hydrated; server links looked up per page).
+- The three view buttons are compact (34 wide) so the Immich logo in the app bar keeps its size.
 - **Smart delete:** the icon follows the remembered choice for photos on both; "server only" trashes the server photos first,
   so declining Android's prompt for a phone-only photo in the same selection no longer cancels it. The icon uses the same
   size/box as the other action icons.

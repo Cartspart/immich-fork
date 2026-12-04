@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.dart';
@@ -40,7 +42,6 @@ class TimelineViewSortedQueries {
               _db.stackEntity,
               _db.localAlbumAssetEntity,
               _db.localAlbumEntity,
-              _db.settingsEntity, // the exclusion list
               _db.remoteExifEntity, // file-size order reads it
             }),
     );
@@ -84,6 +85,30 @@ class TimelineViewSortedQueries {
     );
   }
 
+  /// A device album ([albumId]) or every device photo (null), by date taken or modified, optionally filtered by
+  /// whether the photo has a server record.
+  TimelineQuery device(String? albumId, TimelineSortField sort, {TimelineFilter filter = TimelineFilter.defaults}) {
+    final tables = <ResultSetImplementation>{
+      _db.localAssetEntity,
+      _db.localAlbumAssetEntity,
+      _db.remoteAssetEntity,
+      _db.authUserEntity,
+    };
+    final order = _AssetOrder(
+      load: () => _loadKeys(SortedTimelineSql.deviceAssetOrder(albumId, sort, filter), tables),
+    );
+    final buckets = SortedTimelineSql.deviceBuckets(albumId, sort, filter);
+    return (
+      bucketSource: () => _db
+          .customSelect(buckets.sql, variables: buckets.variables, readsFrom: tables)
+          .watch()
+          .map(_toBuckets)
+          .map(order.invalidateOn),
+      assetSource: (offset, count) => order.page(offset, count, (keys) => _hydrate(keys, linkServer: true)),
+      origin: TimelineOrigin.localAlbum,
+    );
+  }
+
   Stream<List<Bucket>> _watchMainBuckets(List<String> userIds, TimelineSortField sort, TimelineFilter filter) {
     if (userIds.isEmpty) {
       return Stream.value(const <Bucket>[]);
@@ -99,7 +124,6 @@ class TimelineViewSortedQueries {
             _db.stackEntity,
             _db.localAlbumAssetEntity,
             _db.localAlbumEntity,
-            _db.settingsEntity,
             if (sort == TimelineSortField.size) _db.remoteExifEntity,
           },
         )
@@ -147,7 +171,7 @@ class TimelineViewSortedQueries {
 
   /// Loads the full assets for one page of keys, in the page's order. Runs in one transaction so every lookup sees
   /// the same data.
-  Future<List<BaseAsset>> _hydrate(List<_AssetKey> keys) {
+  Future<List<BaseAsset>> _hydrate(List<_AssetKey> keys, {bool linkServer = false}) {
     if (keys.isEmpty) {
       return Future.value(const <BaseAsset>[]);
     }
@@ -191,6 +215,28 @@ class TimelineViewSortedQueries {
         }
       }
 
+      // Device screens: link each phone photo to its server record (for the cloud badge and the actions).
+      final serverIdByChecksum = <String, String>{};
+      if (linkServer) {
+        final checksums = [
+          for (final row in localRows.values)
+            if (row.checksum != null) row.checksum!,
+        ];
+        if (checksums.isNotEmpty) {
+          final rows = await _db
+              .customSelect(
+                'SELECT checksum, id FROM remote_asset_entity WHERE checksum IN (SELECT value FROM json_each(?1)) '
+                'AND owner_id IN (SELECT id FROM auth_user_entity LIMIT 1)',
+                variables: [Variable.withString(jsonEncode(checksums))],
+                readsFrom: {_db.remoteAssetEntity, _db.authUserEntity},
+              )
+              .get();
+          for (final row in rows) {
+            serverIdByChecksum.putIfAbsent(row.read<String>('checksum'), () => row.read<String>('id'));
+          }
+        }
+      }
+
       final assets = <BaseAsset>[];
       for (final key in keys) {
         if (key.isRemote) {
@@ -201,7 +247,7 @@ class TimelineViewSortedQueries {
         } else {
           final row = localRows[key.id];
           if (row != null) {
-            assets.add(row.toDto());
+            assets.add(row.toDto(remoteId: row.checksum == null ? null : serverIdByChecksum[row.checksum]));
           }
         }
       }

@@ -80,12 +80,20 @@ class TimelineViewButtons extends ConsumerWidget {
       ];
     }
 
+    // Compact buttons (34 wide instead of 48): three of them plus upstream's own actions otherwise squeeze the logo
+    // in the photos tab's app bar.
+    Widget compact(IconData icon) => SizedBox(
+      width: _buttonWidth,
+      height: 40,
+      child: Icon(icon, size: 22, color: iconColor, shadows: iconShadows),
+    );
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         PopupMenuButton<TimelineGrouping>(
           tooltip: 'Group photos',
-          icon: Icon(Icons.calendar_view_month_outlined, color: iconColor, shadows: iconShadows),
+          padding: EdgeInsets.zero,
           onSelected: (grouping) => notifier.setGrouping(surface, grouping),
           itemBuilder: (context) => [
             PopupMenuItem<TimelineGrouping>(
@@ -100,40 +108,45 @@ class TimelineViewButtons extends ConsumerWidget {
                 child: Text(_groupingLabels[grouping]!),
               ),
           ],
+          child: compact(Icons.calendar_view_month_outlined),
         ),
-        // Screens with a single sort order (device albums, Recents) have nothing to choose, so no button.
+        // Screens with a single sort order have nothing to choose, so no button.
         if (surface.allowedSorts.length > 1)
           PopupMenuButton<TimelineSortField>(
-          tooltip: 'Sort photos',
-          icon: Icon(Icons.sort_rounded, color: iconColor, shadows: iconShadows),
-          onSelected: (sort) => notifier.setSort(surface, sort),
-          itemBuilder: (context) => [
-            const PopupMenuItem<TimelineSortField>(enabled: false, child: Text('Sort by')),
-            for (final sort in TimelineSortField.values.where(surface.allowedSorts.contains))
-              CheckedPopupMenuItem<TimelineSortField>(
-                value: sort,
-                checked: sort == prefs.sort,
-                child: Text(_sortLabels[sort]!),
-              ),
-          ],
-        ),
+            tooltip: 'Sort photos',
+            padding: EdgeInsets.zero,
+            onSelected: (sort) => notifier.setSort(surface, sort),
+            itemBuilder: (context) => [
+              const PopupMenuItem<TimelineSortField>(enabled: false, child: Text('Sort by')),
+              for (final sort in TimelineSortField.values.where(surface.allowedSorts.contains))
+                CheckedPopupMenuItem<TimelineSortField>(
+                  value: sort,
+                  checked: sort == prefs.sort,
+                  child: Text(_sortLabels[sort]!),
+                ),
+            ],
+            child: compact(Icons.sort_rounded),
+          ),
         if (surface.hasFilter)
-          IconButton(
-            tooltip: 'Filter photos',
-            icon: Icon(
-              prefs.filter == TimelineFilter.defaults ? Icons.filter_list_rounded : Icons.filter_alt_rounded,
-              color: iconColor,
-              shadows: iconShadows,
-            ),
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              builder: (_) => _FilterSheet(surface: surface),
+          Tooltip(
+            message: 'Filter photos',
+            child: InkResponse(
+              radius: 22,
+              onTap: () => showModalBottomSheet<void>(
+                context: context,
+                builder: (_) => _FilterSheet(surface: surface),
+              ),
+              child: compact(
+                prefs.filter == TimelineFilter.defaults ? Icons.filter_list_rounded : Icons.filter_alt_rounded,
+              ),
             ),
           ),
       ],
     );
   }
 }
+
+const double _buttonWidth = 34;
 
 /// Check boxes for the kinds of photos to show. Changes apply immediately.
 class _FilterSheet extends ConsumerWidget {
@@ -149,7 +162,6 @@ class _FilterSheet extends ConsumerWidget {
       ),
     );
     final notifier = ref.read(timelineViewPrefsProvider.notifier);
-    final photosTab = surface == TimelineViewSurface.main;
 
     Widget option(String title, String subtitle, bool value, TimelineFilter Function(bool) change) => CheckboxListTile(
       value: value,
@@ -157,6 +169,32 @@ class _FilterSheet extends ConsumerWidget {
       subtitle: Text(subtitle),
       onChanged: (v) => notifier.setFilter(surface, change(v ?? false)),
     );
+
+    final List<Widget> options;
+    if (surface.isDeviceScreen) {
+      options = [
+        option('Synced', 'Also on the server', filter.synced, (v) => filter.copyWith(synced: v)),
+        option(
+          'Device only',
+          'Not on the server: waiting to be backed up, or excluded',
+          filter.deviceOnly,
+          (v) => filter.copyWith(deviceOnly: v),
+        ),
+      ];
+    } else {
+      options = [
+        option('Synced', 'On the server and on this phone', filter.synced, (v) => filter.copyWith(synced: v)),
+        option('Server only', 'On the server, not on this phone', filter.serverOnly, (v) => filter.copyWith(serverOnly: v)),
+        if (surface == TimelineViewSurface.main)
+          option(
+            'Device only',
+            'On this phone, not on the server: waiting to be backed up, or excluded',
+            filter.deviceOnly,
+            (v) => filter.copyWith(deviceOnly: v),
+          ),
+        option('In trash', 'Deleted on the server, shown with a trash icon', filter.trashed, (v) => filter.copyWith(trashed: v)),
+      ];
+    }
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -167,26 +205,14 @@ class _FilterSheet extends ConsumerWidget {
               padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
               child: Text('Show photos that are', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
-            option('Synced', 'On the server and on this phone', filter.synced, (v) => filter.copyWith(synced: v)),
-            option('Server only', 'On the server, not on this phone', filter.serverOnly, (v) => filter.copyWith(serverOnly: v)),
-            if (photosTab) ...[
-              option(
-                'Device only',
-                'On this phone, waiting to be backed up',
-                filter.deviceOnly,
-                (v) => filter.copyWith(deviceOnly: v),
+            ...options,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: OutlinedButton(
+                onPressed: filter == TimelineFilter.defaults ? null : () => notifier.setFilter(surface, TimelineFilter.defaults),
+                child: const Text('Reset to default'),
               ),
-              option(
-                'Excluded',
-                'On this phone, kept out of backup on purpose',
-                filter.excluded,
-                (v) => filter.copyWith(excluded: v),
-              ),
-            ],
-            option('In trash', 'Deleted on the server, shown with a trash icon', filter.trashed, (v) => filter.copyWith(trashed: v)),
-            if (filter != TimelineFilter.defaults)
-              TextButton(onPressed: () => notifier.setFilter(surface, TimelineFilter.defaults), child: const Text('Reset')),
-            const SizedBox(height: 8),
+            ),
           ],
         ),
       ),

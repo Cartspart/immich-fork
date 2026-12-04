@@ -88,11 +88,6 @@ class SortedTimelineSql {
   // A phone photo with the same checksum exists.
   static const String _hasPhoneCopy = 'EXISTS (SELECT 1 FROM local_asset_entity lx WHERE lx.checksum = rae.checksum)';
 
-  // Checksums on the "do not back up" list (a JSON row in the settings table, see backup_exclusions).
-  static const String _excludedSet =
-      r"(SELECT json_extract(j.value, '$.c') FROM settings s, json_each(s.value, '$.items') j "
-      r"WHERE s.key = 'fork.backup_exclusions' AND json_extract(j.value, '$.c') IS NOT NULL)";
-
   /// The server-side states to show: live and on the phone too (synced), live and server only, and/or in the trash.
   static String _remoteState(TimelineFilter filter) {
     final parts = <String>[];
@@ -106,25 +101,8 @@ class SortedTimelineSql {
     return parts.isEmpty ? '0' : '(${parts.join(' OR ')})';
   }
 
-  /// Phone-only states to show: waiting to upload and/or excluded.
-  static String _localState(TimelineFilter filter) {
-    if (filter.deviceOnly && filter.excluded) {
-      return '1';
-    }
-    if (filter.excluded) {
-      return 'lae.checksum IN $_excludedSet';
-    }
-    if (filter.deviceOnly) {
-      return '(lae.checksum IS NULL OR lae.checksum NOT IN $_excludedSet)';
-    }
-    return '0';
-  }
-
-  // Local calendar day as YYYY-MM-DD. The COALESCE keeps a malformed timestamp from producing a NULL bucket.
-  static String _day(String timestamp) => "COALESCE(date($timestamp, 'localtime'), '1970-01-01')";
-
-  // julianday() makes ordering independent of how drift happened to format the stored text timestamp.
-  static String _order(String timestamp) => 'julianday($timestamp)';
+  /// Phone-only photos (waiting to upload or excluded from backup; the two are not told apart).
+  static String _localState(TimelineFilter filter) => filter.deviceOnly ? '1' : '0';
 
   static String _inList(List<String> ids, List<Variable> variables) {
     variables.addAll(ids.map(Variable.withString));
@@ -260,5 +238,61 @@ INNER JOIN remote_album_asset_entity raa ON raa.asset_id = rae.id
 WHERE ${_remoteState(filter)} AND raa.album_id = ?
 ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort)} $direction, rae.id $direction''';
     return SqlStatement(sql, [Variable.withString(albumId)]);
+  }
+
+  // ---- Device screens ("On this device" albums and Recents) -------------------------------------------------------
+
+  // A server record of the signed-in user with the same checksum exists (what the cloud badge on a device photo shows).
+  static const String _hasServerRecord =
+      'EXISTS (SELECT 1 FROM remote_asset_entity r WHERE r.checksum = lae.checksum '
+      'AND r.owner_id IN (SELECT id FROM auth_user_entity LIMIT 1))';
+
+  static String _deviceTimestamp(TimelineSortField sort) =>
+      sort == TimelineSortField.modified ? 'lae.updated_at' : 'lae.created_at';
+
+  static String _deviceState(TimelineFilter filter) {
+    if (filter.synced && filter.deviceOnly) {
+      return '1';
+    }
+    if (filter.synced) {
+      return _hasServerRecord;
+    }
+    if (filter.deviceOnly) {
+      return 'NOT $_hasServerRecord';
+    }
+    return '0';
+  }
+
+  // [albumId] null = every photo on the device (Recents).
+  static String _deviceFrom(String? albumId, List<Variable> variables) {
+    if (albumId == null) {
+      return 'local_asset_entity lae';
+    }
+    variables.add(Variable.withString(albumId));
+    return 'local_asset_entity lae INNER JOIN local_album_asset_entity laa ON laa.asset_id = lae.id AND laa.album_id = ?';
+  }
+
+  /// Day buckets for a device album ([albumId]) or all device photos (null), by date taken or date modified.
+  static SqlStatement deviceBuckets(String? albumId, TimelineSortField sort, TimelineFilter filter) {
+    final variables = <Variable>[];
+    final from = _deviceFrom(albumId, variables);
+    final day = _day(_deviceTimestamp(sort));
+    return SqlStatement(
+      'SELECT COUNT(*) AS asset_count, $day AS bucket_date FROM $from WHERE ${_deviceState(filter)} '
+      'GROUP BY bucket_date ORDER BY bucket_date DESC',
+      variables,
+    );
+  }
+
+  /// Every photo key of a device screen in display order (same ordering contract as [mainAssetOrder]).
+  static SqlStatement deviceAssetOrder(String? albumId, TimelineSortField sort, TimelineFilter filter) {
+    final variables = <Variable>[];
+    final from = _deviceFrom(albumId, variables);
+    final timestamp = _deviceTimestamp(sort);
+    return SqlStatement(
+      "SELECT 'l' AS kind, lae.id AS id FROM $from WHERE ${_deviceState(filter)} "
+      'ORDER BY ${_day(timestamp)} DESC, ${_order(timestamp)} DESC, lae.id DESC',
+      variables,
+    );
   }
 }

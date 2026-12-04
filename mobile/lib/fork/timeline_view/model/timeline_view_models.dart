@@ -62,12 +62,15 @@ enum TimelineViewSurface {
 extension TimelineViewSurfaceSorts on TimelineViewSurface {
   /// The sort orders offered on this screen.
   ///
-  /// * Device screens (device albums, Recents): date taken only. Their photos have no upload date, no stored file size,
-  ///   and re-sorting a whole 30,000-photo library in memory would be slow, so the sort button is hidden there.
+  /// * Device screens (device albums, Recents): date taken and date modified (answered by the database). Their photos
+  ///   have no upload date and no stored file size.
   /// * Photos tab and cloud albums: everything, including file size (answered by the database, no photos loaded).
   /// * Other server screens: the date orders.
   Set<TimelineSortField> get allowedSorts => switch (this) {
-    TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {TimelineSortField.taken},
+    TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {
+      TimelineSortField.taken,
+      TimelineSortField.modified,
+    },
     TimelineViewSurface.main || TimelineViewSurface.album => const {
       TimelineSortField.taken,
       TimelineSortField.modified,
@@ -82,34 +85,32 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
 ///
 /// - synced: on the server and on this phone
 /// - serverOnly: on the server only
-/// - deviceOnly: on this phone only, waiting to be backed up (Photos tab only)
-/// - excluded: on this phone and on the "do not back up" list (Photos tab only)
-/// - trashed: in the server trash
+/// - deviceOnly: on this phone only, i.e. waiting to be backed up or excluded from backup (Photos tab and device screens)
+/// - trashed: in the server trash (Photos tab and cloud albums)
+///
+/// On device screens "synced" means "has a server record" (what the cloud badge shows) and "device only" means it has none.
 @immutable
 class TimelineFilter {
   final bool synced;
   final bool serverOnly;
   final bool deviceOnly;
-  final bool excluded;
   final bool trashed;
 
   const TimelineFilter({
     this.synced = true,
     this.serverOnly = true,
     this.deviceOnly = true,
-    this.excluded = true,
     this.trashed = false,
   });
 
   /// What the app showed before filters existed (trashed photos hidden).
   static const TimelineFilter defaults = TimelineFilter();
 
-  TimelineFilter copyWith({bool? synced, bool? serverOnly, bool? deviceOnly, bool? excluded, bool? trashed}) =>
+  TimelineFilter copyWith({bool? synced, bool? serverOnly, bool? deviceOnly, bool? trashed}) =>
       TimelineFilter(
         synced: synced ?? this.synced,
         serverOnly: serverOnly ?? this.serverOnly,
         deviceOnly: deviceOnly ?? this.deviceOnly,
-        excluded: excluded ?? this.excluded,
         trashed: trashed ?? this.trashed,
       );
 
@@ -117,7 +118,6 @@ class TimelineFilter {
     'synced': synced,
     'serverOnly': serverOnly,
     'deviceOnly': deviceOnly,
-    'excluded': excluded,
     'trashed': trashed,
   };
 
@@ -130,7 +130,6 @@ class TimelineFilter {
       synced: read('synced', defaults.synced),
       serverOnly: read('serverOnly', defaults.serverOnly),
       deviceOnly: read('deviceOnly', defaults.deviceOnly),
-      excluded: read('excluded', defaults.excluded),
       trashed: read('trashed', defaults.trashed),
     );
   }
@@ -142,16 +141,18 @@ class TimelineFilter {
           other.synced == synced &&
           other.serverOnly == serverOnly &&
           other.deviceOnly == deviceOnly &&
-          other.excluded == excluded &&
           other.trashed == trashed);
 
   @override
-  int get hashCode => Object.hash(synced, serverOnly, deviceOnly, excluded, trashed);
+  int get hashCode => Object.hash(synced, serverOnly, deviceOnly, trashed);
 }
 
 extension TimelineViewSurfaceFilter on TimelineViewSurface {
   /// Screens that have the filter button.
-  bool get hasFilter => this == TimelineViewSurface.main || this == TimelineViewSurface.album;
+  bool get hasFilter => this == TimelineViewSurface.main || this == TimelineViewSurface.album || isDeviceScreen;
+
+  /// "On this device" album screens and Recents.
+  bool get isDeviceScreen => this == TimelineViewSurface.localAlbum || this == TimelineViewSurface.recents;
 }
 
 /// Grouping + sort choice for a single screen.

@@ -57,7 +57,7 @@ TimelineService createTimelineViewService(
 
   final db = ref.watch(driftProvider);
   final upstream = upstreamQuery(db.timelineRepository, GroupAssetsBy.day);
-  // FORK(photo-state): a non-default filter (trashed / excluded / ...) needs the fork's own SQL, whatever the sort.
+  // FORK(photo-state): a non-default filter (trashed / device only / ...) needs the fork's own SQL, whatever the sort.
   final filtered = filteredSql != null && prefs.filter != TimelineFilter.defaults
       ? filteredSql(TimelineViewSortedQueries(db), prefs.sort, prefs.filter)
       : null;
