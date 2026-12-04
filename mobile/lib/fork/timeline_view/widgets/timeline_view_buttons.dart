@@ -84,6 +84,10 @@ class TimelineViewButtons extends ConsumerStatefulWidget {
 class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
   final GlobalKey _buttonKey = GlobalKey();
 
+  // A touch that lands on this button while the menu is open closes the menu (see _showViewMenu); the tap that follows
+  // must not open it again.
+  DateTime _ignoreOpenUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
   TimelineViewSurface get surface => widget.surface;
 
   @override
@@ -158,7 +162,17 @@ class _TimelineViewButtonsState extends ConsumerState<TimelineViewButtons> {
       key: _buttonKey,
       tooltip: 'View options',
       icon: Icon(Icons.tune_rounded, color: iconColor, shadows: iconShadows),
-      onPressed: () => _showViewMenu(context, _buttonKey, entries),
+      onPressed: () {
+        if (DateTime.now().isBefore(_ignoreOpenUntil)) {
+          return;
+        }
+        _showViewMenu(
+          context,
+          _buttonKey,
+          entries,
+          onTouchOnAnchor: () => _ignoreOpenUntil = DateTime.now().add(const Duration(milliseconds: 600)),
+        );
+      },
     );
   }
 }
@@ -174,7 +188,12 @@ class _MenuEntry {
 /// A small menu under [anchorKey] that closes the moment a finger touches anywhere else (not when it is lifted, as a
 /// normal popup does), while that touch still goes through to what is underneath, so starting to scroll the photos
 /// dismisses it and scrolls at once.
-void _showViewMenu(BuildContext context, GlobalKey anchorKey, List<_MenuEntry> entries) {
+void _showViewMenu(
+  BuildContext context,
+  GlobalKey anchorKey,
+  List<_MenuEntry> entries, {
+  required VoidCallback onTouchOnAnchor,
+}) {
   final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
   final overlay = Overlay.of(context, rootOverlay: true);
   final overlayBox = overlay.context.findRenderObject() as RenderBox?;
@@ -197,13 +216,33 @@ void _showViewMenu(BuildContext context, GlobalKey anchorKey, List<_MenuEntry> e
     builder: (_) => Stack(
       children: [
         // Translucent: it sees the touch, then lets it carry on to the screen below.
-        Positioned.fill(child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => close())),
+        Positioned.fill(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (event) {
+              // Touching the View button itself closes the menu and nothing more (no re-open on release).
+              if (anchor.contains(overlayBox.globalToLocal(event.position))) {
+                onTouchOnAnchor();
+              }
+              close();
+            },
+          ),
+        ),
         Positioned(
           top: anchor.bottom,
           right: max(8.0, overlayBox.size.width - anchor.right),
           child: Listener(
             behavior: HitTestBehavior.opaque,
-            child: Material(
+            // Fades and grows from the button's corner, like a normal popup menu.
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              builder: (context, t, child) => Opacity(
+                opacity: t,
+                child: Transform.scale(scale: 0.85 + 0.15 * t, alignment: Alignment.topRight, child: child),
+              ),
+              child: Material(
               elevation: 4,
               color: theme.colorScheme.surfaceContainer,
               borderRadius: BorderRadius.circular(12),
@@ -233,6 +272,7 @@ void _showViewMenu(BuildContext context, GlobalKey anchorKey, List<_MenuEntry> e
                   ],
                 ),
               ),
+            ),
             ),
           ),
         ),

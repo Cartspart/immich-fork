@@ -13,6 +13,10 @@ on:
         default: false
   push:
     branches: ['fork/**']
+    # Docs and patch files do not change the app: no build (and no release) for a push that only touches them.
+    paths-ignore:
+      - '**/*.md'
+      - 'patches/**'
 
 concurrency:
   group: fork-android-build-${{ github.ref }}
@@ -29,14 +33,14 @@ jobs:
     steps:
       # The runner's disk is nearly full out of the box; the Android NDK, Rust and Flutter need several GB.
       # Remove big toolchains this build never uses (NOT the Android SDK at /usr/local/lib/android).
+      # Deleted in the background (the runner starts with ~14 GB free, plenty for checkout and the toolchain download
+      # while this finishes), which saves the ~45 s the deletion takes.
       - name: Free up disk space
         run: |
           df -h /
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/graalvm \
+          nohup sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/graalvm \
             /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
-            /usr/local/julia* /usr/share/miniconda /opt/az /usr/local/aws-cli
-          sudo docker image prune --all --force || true
-          df -h /
+            /usr/local/julia* /usr/share/miniconda /opt/az /usr/local/aws-cli >/dev/null 2>&1 &
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (same pin as upstream workflows)
         with:
@@ -97,16 +101,32 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-            mobile/target
+            native/target
+            !native/target/**/incremental
           key: fork-rust-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: fork-rust-${{ runner.os }}-
+
+      # The NDK, CMake and platform that Gradle otherwise downloads and unpacks on every build (~1.5 min).
+      - name: Cache Android SDK parts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] APK is for personal use
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk
+            /usr/local/lib/android/sdk/cmake
+            /usr/local/lib/android/sdk/platforms/android-33
+          key: fork-android-sdk-${{ runner.os }}-${{ hashFiles('mobile/android/**/*.gradle*', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
 
       - name: Install dependencies
         run: mise //mobile:install:ci
 
       - name: Perform codegen
         run: mise //mobile:codegen
+
+      # Fail fast: type and name errors are found here, about 10 minutes before the APK build would hit them.
+      # Only real errors stop the run (infos and warnings are ignored).
+      - name: Check for compile errors
+        working-directory: ./mobile
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib
 
       # The next two steps report problems but do not stop the APK from being built, so one failure
       # doesn't hide the others. Check the step list / logs after the run.

@@ -380,6 +380,13 @@ losing it means every installed copy must be uninstalled (wiping app data) befor
 installed. Without the secrets each run is signed with a different throwaway key and cannot update the previous build.
 Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.
 
+**Build speed (about 21 min before, measured per step):** the release build itself is ~10 min and codegen ~4 min (the free
+private-repo runner has only 2 CPU cores). The workflow therefore: caches the Rust build in `native/target` (it used to cache
+a directory that does not exist, so codegen recompiled every crate each time), caches the Android NDK/CMake/platform
+(downloaded every build before), deletes the unused runner toolchains in the background, runs `flutter analyze` for errors right
+after codegen so a compile error stops the run ~10 min earlier, and skips builds for pushes that only touch `*.md` or
+`patches/`. Not done (riskier or needs a public repo): caching build_runner's output, a 4-core runner.
+
 **Speed / delivery (workflow):** builds arm64 only, caches Gradle/pub/Rust, and skips analyze + tests on pushes (tick
 `run_checks` when starting the workflow by hand to run them). Every push to a `fork/**` branch publishes the APK as a
 pre-release (tag `v<upstream version>-fork.<run>`, e.g. `v3.4.2-fork.7`) on the repo's Releases page. The same string is the app's version name and the version code is upstream's plus the run number, so each build installs as an update and Obtainium can compare versions, so it can be downloaded straight on the phone.
