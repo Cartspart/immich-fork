@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/fork/diagnostics/fork_diagnostics.dart'; // FORK(diagnostics)
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/constants/locales.dart';
 import 'package:immich_mobile/data/store.dart';
@@ -94,9 +95,11 @@ Future<void> initApp() async {
   await DynamicTheme.fetchSystemPalette();
 
   final log = Logger("ImmichErrorLogger");
+  await ForkDiagnostics.init(); // FORK(diagnostics)
 
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
+    ForkDiagnostics.error('flutter', details.exception, details.stack); // FORK(diagnostics)
     log.severe(
       'FlutterError - Catch all',
       "$details\nException: ${details.exception}\nLibrary: ${details.library}\nContext: ${details.context}",
@@ -105,6 +108,7 @@ Future<void> initApp() async {
   };
 
   PlatformDispatcher.instance.onError = (error, stack) {
+    ForkDiagnostics.error('platform', error, stack); // FORK(diagnostics)
     log.severe('PlatformDispatcher - Catch all', error, stack);
     return true;
   };

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/album_sorter_logic.dart';
+import 'package:immich_mobile/fork/diagnostics/fork_diagnostics.dart';
 import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
 
 /// Everything the sorter needs from the outside world. Implemented on top of Immich's services in
@@ -144,9 +145,13 @@ class SorterSession extends ChangeNotifier {
     _multi = false;
     _pending = {};
     _index = index;
+    _diag('swipe');
     _changed();
     unawaited(_ensureWindow(_index));
   }
+
+  /// One line in the diagnostic log: what happened and where in the list (numbers only, never ids or names).
+  void _diag(String what) => ForkDiagnostics.event('sorter', '$what at=$_index/${ids.length} albums=${_albums.length}');
 
   void skip() {
     if (isDone) {
@@ -154,6 +159,7 @@ class SorterSession extends ChangeNotifier {
     }
     _multi = false;
     _pending = {};
+    _diag('skip');
     _setFlash('Skipped');
     _advance();
   }
@@ -307,6 +313,7 @@ class SorterSession extends ChangeNotifier {
     if (id == null || !trashEnabled) {
       return;
     }
+    _diag('trash');
     if (_trashed.contains(id)) {
       return;
     }
@@ -323,6 +330,7 @@ class SorterSession extends ChangeNotifier {
     if (!_trashed.remove(assetId)) {
       return;
     }
+    _diag('restore');
     final at = _undo.lastIndexWhere((u) => u.assetId == assetId && u.trashed);
     if (at >= 0) {
       _undo.removeAt(at);
@@ -338,6 +346,7 @@ class SorterSession extends ChangeNotifier {
     if (_undo.isEmpty) {
       return;
     }
+    _diag('undo');
     final entry = _undo.removeLast();
     _multi = false;
     _pending = {};
@@ -367,6 +376,7 @@ class SorterSession extends ChangeNotifier {
   // ------------------------------------------------------------------ internals
 
   void _addTo(String id, String albumId) {
+    _diag('add');
     _membership[id] = {...membershipOf(id), albumId};
     _undo.add(_Undo(index: _index, assetId: id, added: {albumId}));
     _sorted++;
@@ -379,6 +389,7 @@ class SorterSession extends ChangeNotifier {
   }
 
   void _removeFrom(String id, String albumId) {
+    _diag('remove');
     _membership[id] = {...membershipOf(id)}..remove(albumId);
     _undo.add(_Undo(index: _index, assetId: id, removed: {albumId}));
     _setFlash('Removed from ${_nameOf(albumId)}');
@@ -402,6 +413,9 @@ class SorterSession extends ChangeNotifier {
       onProgress?.call(ids[_index]);
     }
     _index = min(_index + 1, ids.length);
+    if (_index % 10 == 0) {
+      ForkDiagnostics.memory('sorter'); // every ten photos, to see memory grow
+    }
     _changed();
     unawaited(_ensureWindow(_index));
   }
@@ -411,7 +425,8 @@ class SorterSession extends ChangeNotifier {
     _queue = _queue.then((_) async {
       try {
         await job();
-      } catch (_) {
+      } catch (error) {
+        ForkDiagnostics.event('sorter', 'server refused a change (${error.runtimeType})');
         revert();
         onError?.call(failure);
         _changed();

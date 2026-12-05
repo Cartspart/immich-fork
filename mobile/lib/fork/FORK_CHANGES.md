@@ -397,6 +397,16 @@ Rules:
   album-membership table, so no extra network requests. The photo list is read once when a session starts, so a photo does not
   leave the carousel when it is filed during the session; the filter applies only the next time a session starts.
 
+- **Diagnostics (crash log):** `fork/diagnostics/`. `ForkDiagnostics` keeps a small on-device log (two files of at most 200 KB in
+  the app's private storage) that is flushed on every line, so it survives a crash: app start / foreground / background,
+  memory use (process size and the image cache) every 20 s while the album sorter is open and every 10 photos, memory-pressure
+  warnings, the sorter's actions with positions only (`add at=12/340 albums=9`), and errors (type, scrubbed message, scrubbed
+  stack). **No photo, album, account or server names, addresses or ids are ever written**: callers log fixed words and
+  numbers, and free text goes through `scrubMessage` / `scrubStack` (`redact.dart`, tested). It is never uploaded. If the
+  last run ended while the app was in use, Settings > Advanced shows "closed unexpectedly" on the new **Share diagnostic log**
+  tile. Hooks: `main.dart` (init + the two error handlers), `advanced_settings.dart` (tiles), the sorter session/page.
+  Limitation: a kill by Android's memory manager leaves no error, only the last memory lines and the abrupt-end flag.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

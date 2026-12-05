@@ -11,6 +11,7 @@ import 'package:immich_mobile/fork/album_sorter/data/app_album_sorter_ops.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/album_sorter_logic.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/sorter_session.dart';
 import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
+import 'package:immich_mobile/fork/diagnostics/fork_diagnostics.dart';
 import 'package:immich_mobile/fork/album_sorter/widgets/sorter_page_controller.dart';
 import 'package:immich_mobile/fork/album_sorter/widgets/zoomable_photo.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart' show TimelineOrigin;
@@ -104,6 +105,8 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
       onProgress: (id) => unawaited(_remember(ops, id)),
     );
     await session.start();
+    ForkDiagnostics.event('sorter', 'open total=${ids.length} start=$start onlyUnsorted=${widget.config.onlyUnsorted} oneAlbum=${widget.config.albumId != null}');
+    ForkDiagnostics.startSampler('sorter');
     if (!mounted) {
       session.dispose();
       return session;
@@ -274,6 +277,8 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
 
   @override
   void dispose() {
+    ForkDiagnostics.event('sorter', 'close');
+    ForkDiagnostics.stopSampler();
     _autoScroll?.cancel();
     _gridScroll.dispose();
     _snap.dispose();
@@ -706,7 +711,10 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
                         style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
                         icon: const Icon(Icons.play_arrow_rounded),
                         tooltip: 'Play video',
-                        onPressed: () => setState(() => _playing = true),
+                        onPressed: () {
+                          ForkDiagnostics.event('sorter', 'video play');
+                          setState(() => _playing = true);
+                        },
                       ),
                     ),
                   if (isVideo && _playing)
