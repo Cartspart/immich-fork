@@ -374,6 +374,12 @@ Rules:
   already had a list; entries read from the server by a fresh install stay unclaimed (never auto-dropped, still removed when
   the photo is live on the server or restored/deleted through the app).
 
+- **Album sorter fast swiping:** `SorterPageController` (album_sorter/widgets/sorter_page_controller.dart) tracks the page the
+  carousel is resting on *or heading to*. Swipes are measured from that destination, so a new swipe can start while the
+  previous one is still settling (before, it was measured from the half-arrived page and settled back onto it, which felt like
+  the photo could not be swiped until it stopped). Drag, settle and release rules live in that class; `ZoomablePhoto` only
+  forwards finger events.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

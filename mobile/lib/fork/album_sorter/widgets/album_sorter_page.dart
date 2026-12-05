@@ -11,6 +11,7 @@ import 'package:immich_mobile/fork/album_sorter/data/app_album_sorter_ops.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/album_sorter_logic.dart';
 import 'package:immich_mobile/fork/album_sorter/logic/sorter_session.dart';
 import 'package:immich_mobile/fork/album_sorter/model/album_sorter_models.dart';
+import 'package:immich_mobile/fork/album_sorter/widgets/sorter_page_controller.dart';
 import 'package:immich_mobile/fork/album_sorter/widgets/zoomable_photo.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart' show TimelineOrigin;
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart' show AssetViewer;
@@ -42,7 +43,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
 
   late final Future<SorterSession> _loading;
   SorterSession? _session;
-  PageController? _page;
+  SorterPageController? _page;
   Widget? _carousel;
   bool _wasDone = false;
   bool _reorder = false;
@@ -107,7 +108,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
       session.dispose();
       return session;
     }
-    _page = PageController(initialPage: session.index, viewportFraction: _fraction);
+    _page = SorterPageController(initialPage: session.index, viewportFraction: _fraction);
     _carousel = _buildCarousel(session);
     _wasDone = session.isDone;
     session.addListener(_onSession);
@@ -260,13 +261,12 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
     }
     final done = session.isDone;
     if (_wasDone && !done) {
-      _page = PageController(initialPage: session.index, viewportFraction: _fraction);
+      _page = SorterPageController(initialPage: session.index, viewportFraction: _fraction);
       _carousel = _buildCarousel(session);
       WidgetsBinding.instance.addPostFrameCallback((_) => page.dispose());
     } else if (!done && page.hasClients) {
-      final current = page.page?.round();
-      if (current != session.index) {
-        unawaited(page.animateToPage(session.index, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic));
+      if (page.restingPage != session.index) {
+        unawaited(page.settleOn(session.index, duration: const Duration(milliseconds: 280)));
       }
     }
     _wasDone = done;
@@ -631,7 +631,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
 class _SorterPhoto extends ConsumerStatefulWidget {
   final int index;
   final SorterSession session;
-  final PageController pager;
+  final SorterPageController pager;
 
   const _SorterPhoto({required this.index, required this.session, required this.pager});
 

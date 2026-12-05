@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/material.dart';
+import 'package:immich_mobile/fork/album_sorter/widgets/sorter_page_controller.dart';
 
 enum _Mode { none, pan, page }
 
@@ -16,7 +17,7 @@ class ZoomablePhoto extends StatefulWidget {
   final Widget child;
 
   /// The carousel, driven by hand for edge drags while the photo is zoomed.
-  final PageController? pager;
+  final SorterPageController? pager;
 
   /// Zoom resets once this turns false (the photo is no longer the current one).
   final bool active;
@@ -53,7 +54,7 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
   Size _size = Size.zero;
   _Mode _mode = _Mode.none;
   double _pageDx = 0;
-  double _pageStartPixels = 0;
+  int _pageStartPage = 0;
   VelocityTracker? _velocity;
 
   double _pinchStartDist = 1;
@@ -129,7 +130,8 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     if (_pointers.length == 1) {
       _velocity = VelocityTracker.withKind(e.kind)..addPosition(e.timeStamp, e.position);
       final pager = widget.pager;
-      _pageStartPixels = pager != null && pager.hasClients ? pager.position.pixels : 0;
+      // Measured from where the carousel is resting or heading, so a swipe can begin while the last one settles.
+      _pageStartPage = pager != null && pager.hasClients ? pager.restingPage : 0;
       _downPos = e.localPosition;
       _downAt = DateTime.now();
       _moved = false;
@@ -239,18 +241,15 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
       return;
     }
     _pageDx += dx;
-    final position = pager.position;
-    position.jumpTo((position.pixels - dx).clamp(position.minScrollExtent, position.maxScrollExtent));
+    pager.dragBy(dx);
   }
 
   /// A second finger arrived in the middle of a swipe: bring the carousel back to the photo being zoomed.
   void _glideBack() {
     final pager = widget.pager;
-    if (pager == null || !pager.hasClients) {
-      return;
+    if (pager != null && pager.hasClients) {
+      unawaited(pager.settleOn(_pageStartPage, duration: const Duration(milliseconds: 150), curve: Curves.easeOut));
     }
-    final position = pager.position;
-    position.animateTo(_pageStartPixels, duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
   }
 
   void _settlePage(double velocityX) {
@@ -258,20 +257,7 @@ class _ZoomablePhotoState extends State<ZoomablePhoto> with SingleTickerProvider
     if (pager == null || !pager.hasClients) {
       return;
     }
-    final position = pager.position;
-    final extent = position.viewportDimension * pager.viewportFraction;
-    final start = (_pageStartPixels / extent).round();
-    final shown = position.pixels / extent;
-    var target = shown.round();
-    if (velocityX < -600 || _pageDx < -extent * 0.15) {
-      target = max(target, start + 1);
-    } else if (velocityX > 600 || _pageDx > extent * 0.15) {
-      target = min(target, start - 1);
-    } else {
-      target = start;
-    }
-    final pixels = (target * extent).clamp(position.minScrollExtent, position.maxScrollExtent);
-    position.animateTo(pixels, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+    unawaited(pager.settleOn(pager.releaseTarget(startPage: _pageStartPage, dragDx: _pageDx, velocityX: velocityX)));
   }
 
   @override
