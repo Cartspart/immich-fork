@@ -378,7 +378,9 @@ Rules:
   carousel is resting on *or heading to*. Swipes are measured from that destination, so a new swipe can start while the
   previous one is still settling (before, it was measured from the half-arrived page and settled back onto it, which felt like
   the photo could not be swiped until it stopped). Drag, settle and release rules live in that class; `ZoomablePhoto` only
-  forwards finger events.
+  forwards finger events. The settle is driven by the controller itself (an `AnimationController` calling `jumpTo` each frame),
+  **not** `ScrollPosition.animateTo`: Flutter ignores all touches on a scrollable while such an animation runs, which is what
+  really blocked a second swipe.
 
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).

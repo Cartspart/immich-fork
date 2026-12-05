@@ -108,7 +108,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
       session.dispose();
       return session;
     }
-    _page = SorterPageController(initialPage: session.index, viewportFraction: _fraction);
+    _page = SorterPageController(vsync: this, initialPage: session.index, viewportFraction: _fraction);
     _carousel = _buildCarousel(session);
     _wasDone = session.isDone;
     session.addListener(_onSession);
@@ -261,7 +261,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
     }
     final done = session.isDone;
     if (_wasDone && !done) {
-      _page = SorterPageController(initialPage: session.index, viewportFraction: _fraction);
+      _page = SorterPageController(vsync: this, initialPage: session.index, viewportFraction: _fraction);
       _carousel = _buildCarousel(session);
       WidgetsBinding.instance.addPostFrameCallback((_) => page.dispose());
     } else if (!done && page.hasClients) {
