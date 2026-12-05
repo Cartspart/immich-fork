@@ -382,6 +382,12 @@ Rules:
   **not** `ScrollPosition.animateTo`: Flutter ignores all touches on a scrollable while such an animation runs, which is what
   really blocked a second swipe.
 
+- **Auto-exclusion switch:** Settings > Backup has "Exclude photos removed from server trash" (`AutoExcludeTile`, on by default,
+  stored as `fork.photo_state.auto_exclude`). Off: `PhotoStateService.reconcile` still keeps the list tidy (step 1) but skips
+  the trash watch and clears it, so nothing is excluded or notified, and turning it back on starts watching from what is in the
+  trash at that moment (nothing emptied while it was off is excluded later). The "Empty trash" dialog's own "exclude" choice is
+  unaffected. Upstream hook: one line in `widgets/settings/backup_settings/backup_settings.dart` (`FORK(photo-state)`).
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

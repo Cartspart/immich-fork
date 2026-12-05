@@ -5,6 +5,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
 import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
+import 'package:immich_mobile/fork/photo_state/data/auto_exclude_setting.dart';
 import 'package:immich_mobile/fork/photo_state/data/photo_state_sql.dart';
 import 'package:immich_mobile/fork/photo_state/data/watch_store.dart';
 import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
@@ -113,9 +114,15 @@ class PhotoStateService {
         }
       }
 
-      // 2. The trash watch.
+      // 2. The trash watch (a setting; while off nothing is watched, so turning it on starts from what is trashed then).
       final store = WatchStore(db);
       var watch = await store.load();
+      if (!await AutoExcludeStore(db).load()) {
+        if (watch.items.isNotEmpty || watch.pendingNotice > 0) {
+          await store.save(WatchState(userId: user.id));
+        }
+        return;
+      }
       if (watch.userId != user.id) {
         watch = WatchState(userId: user.id, pendingNotice: watch.userId == null ? watch.pendingNotice : 0);
       }
