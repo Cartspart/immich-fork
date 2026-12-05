@@ -25,6 +25,8 @@ const Map<TimelineSortField, String> _sortLabels = {
   TimelineSortField.addedOldest: 'Date added to Immich (oldest first)',
   TimelineSortField.size: 'File size (largest first)',
   TimelineSortField.sizeSmallest: 'File size (smallest first)',
+  TimelineSortField.trashed: 'Date trashed (newest first)',
+  TimelineSortField.trashedOldest: 'Date trashed (oldest first)',
 };
 
 // The order the sort choices are listed in (pairs of newest/oldest).
@@ -37,6 +39,8 @@ const List<TimelineSortField> _sortOrder = [
   TimelineSortField.addedOldest,
   TimelineSortField.size,
   TimelineSortField.sizeSmallest,
+  TimelineSortField.trashed,
+  TimelineSortField.trashedOldest,
 ];
 
 /// App bar for the photos tab: upstream's default bar plus the two view buttons.

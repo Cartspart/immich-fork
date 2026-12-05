@@ -29,6 +29,8 @@ class InMemorySortedQuery {
     TimelineSortField.modified => asset.updatedAt,
     // Only server assets have an upload date; device-only assets have not been added to Immich yet.
     TimelineSortField.added => (asset is RemoteAsset ? asset.uploadedAt : null) ?? asset.createdAt,
+    // Trash screen only: when the photo went to the trash.
+    TimelineSortField.trashed => (asset is RemoteAsset ? asset.deletedAt : null) ?? asset.createdAt,
     // Not offered on the screens that sort in memory (see TimelineViewSurfaceSorts.allowedSorts).
     _ => asset.createdAt,
   };

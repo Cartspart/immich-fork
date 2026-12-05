@@ -64,6 +64,13 @@ void main() {
     expect(TimelineViewSurface.favorite.allowedSorts, isNot(contains(TimelineSortField.size)));
   });
 
+  test('only the trash offers the date trashed', () {
+    expect(TimelineViewSurface.trash.allowedSorts, containsAll([TimelineSortField.trashed, TimelineSortField.trashedOldest]));
+    for (final s in TimelineViewSurface.values.where((s) => s != TimelineViewSurface.trash)) {
+      expect(s.allowedSorts, isNot(contains(TimelineSortField.trashed)), reason: s.name);
+    }
+  });
+
   test('a saved sort the screen does not offer reads as date taken', () {
     final state = TimelineViewPrefsState.fromJson(const {
       'localAlbum': {'grouping': 'month', 'sort': 'added'},

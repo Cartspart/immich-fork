@@ -8,7 +8,13 @@ import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart
 // Local noon so the calendar day is the same in every time zone.
 DateTime noon(int y, int m, int d, [int minute = 0]) => DateTime(y, m, d, 12, minute);
 
-RemoteAsset remote(String id, {required DateTime created, required DateTime updated, DateTime? uploaded}) => RemoteAsset(
+RemoteAsset remote(
+  String id, {
+  required DateTime created,
+  required DateTime updated,
+  DateTime? uploaded,
+  DateTime? deleted,
+}) => RemoteAsset(
   id: id,
   name: id,
   checksum: id,
@@ -17,6 +23,7 @@ RemoteAsset remote(String id, {required DateTime created, required DateTime upda
   createdAt: created,
   updatedAt: updated,
   uploadedAt: uploaded,
+  deletedAt: deleted,
   isFavorite: false,
   isEdited: false,
 );
@@ -47,6 +54,14 @@ void main() {
     final deviceOnly = local('deviceOnly', created: noon(2026, 5, 5), updated: noon(2019, 1, 1));
     final sorted = InMemorySortedQuery.sortAssets([uploaded, noUpload, deviceOnly], TimelineSortField.added);
     expect(sorted.map((x) => x.name), ['deviceOnly', 'uploaded', 'noUpload']);
+  });
+
+  test('trashed date sorts newest first and oldest first by deletedAt', () {
+    final a = remote('a', created: noon(2026, 1, 1), updated: noon(2026, 1, 1), deleted: noon(2026, 3, 1));
+    final b = remote('b', created: noon(2020, 1, 1), updated: noon(2020, 1, 1), deleted: noon(2026, 5, 1));
+    final c = remote('c', created: noon(2024, 1, 1), updated: noon(2024, 1, 1), deleted: noon(2026, 4, 1));
+    expect(InMemorySortedQuery.sortAssets([a, b, c], TimelineSortField.trashed).map((x) => x.name), ['b', 'c', 'a']);
+    expect(InMemorySortedQuery.sortAssets([a, b, c], TimelineSortField.trashedOldest).map((x) => x.name), ['a', 'c', 'b']);
   });
 
   test('buckets are one per calendar day of the sort date and cover contiguous runs', () {

@@ -388,6 +388,10 @@ Rules:
   trash at that moment (nothing emptied while it was off is excluded later). The "Empty trash" dialog's own "exclude" choice is
   unaffected. Upstream hook: one line in `widgets/settings/backup_settings/backup_settings.dart` (`FORK(photo-state)`).
 
+- **Trash sort by date trashed:** the Trash screen's View > Sort also offers "Date trashed" (newest / oldest first), using the
+  server's `deletedAt` that the app already syncs (no new queries). Enum values `trashed` / `trashedOldest` are offered on the
+  trash surface only and sorted in memory like the other non-photos-tab screens.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

@@ -38,6 +38,10 @@ enum TimelineSortField {
   modifiedOldest,
   addedOldest,
   sizeSmallest,
+
+  /// When the asset was moved to the trash (server `deletedAt`). Offered on the Trash screen only. Appended.
+  trashed,
+  trashedOldest,
 }
 
 extension TimelineSortFieldInfo on TimelineSortField {
@@ -47,6 +51,7 @@ extension TimelineSortFieldInfo on TimelineSortField {
     TimelineSortField.modifiedOldest => TimelineSortField.modified,
     TimelineSortField.addedOldest => TimelineSortField.added,
     TimelineSortField.sizeSmallest => TimelineSortField.size,
+    TimelineSortField.trashedOldest => TimelineSortField.trashed,
     _ => this,
   };
 
@@ -86,8 +91,8 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
   ///
   /// * Device screens (device albums, Recents): date taken and date modified (answered by the database). Their photos
   ///   have no upload date and no stored file size.
-  /// * Photos tab and cloud albums: everything, including file size (answered by the database, no photos loaded).
-  /// * Other server screens: the date orders.
+  /// * Photos tab and cloud albums: the date orders and file size (answered by the database, no photos loaded).
+  /// * Trash: the date orders and the date trashed. Other server screens: the date orders.
   Set<TimelineSortField> get allowedSorts => switch (this) {
     TimelineViewSurface.localAlbum || TimelineViewSurface.recents => const {
       TimelineSortField.taken,
@@ -95,7 +100,27 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
       TimelineSortField.modified,
       TimelineSortField.modifiedOldest,
     },
-    TimelineViewSurface.main || TimelineViewSurface.album => TimelineSortField.values.toSet(),
+    TimelineViewSurface.main || TimelineViewSurface.album => const {
+      TimelineSortField.taken,
+      TimelineSortField.takenOldest,
+      TimelineSortField.modified,
+      TimelineSortField.modifiedOldest,
+      TimelineSortField.added,
+      TimelineSortField.addedOldest,
+      TimelineSortField.size,
+      TimelineSortField.sizeSmallest,
+    },
+    // Only the trash knows when photos were trashed.
+    TimelineViewSurface.trash => const {
+      TimelineSortField.taken,
+      TimelineSortField.takenOldest,
+      TimelineSortField.modified,
+      TimelineSortField.modifiedOldest,
+      TimelineSortField.added,
+      TimelineSortField.addedOldest,
+      TimelineSortField.trashed,
+      TimelineSortField.trashedOldest,
+    },
     _ => const {
       TimelineSortField.taken,
       TimelineSortField.takenOldest,
