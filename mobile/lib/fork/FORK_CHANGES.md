@@ -392,6 +392,11 @@ Rules:
   server's `deletedAt` that the app already syncs (no new queries). Enum values `trashed` / `trashedOldest` are offered on the
   trash surface only and sorted in memory like the other non-photos-tab screens.
 
+- **Album sorter "Only unsorted photos":** a switch on the start screen (remembered in the sorter prefs, `onlyUnsorted`). All
+  photos: only photos in no album. One album: only photos in that album and no other. It is a `NOT EXISTS` on the local
+  album-membership table, so no extra network requests. The photo list is read once when a session starts, so a photo does not
+  leave the carousel when it is filed during the session; the filter applies only the next time a session starts.
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

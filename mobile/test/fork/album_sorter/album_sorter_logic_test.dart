@@ -86,6 +86,26 @@ void main() {
       expect(AlbumSorterSql.orderedIds(userIds: ['u'], field: SorterOrderField.added, ascending: false).sql, contains('uploaded_at'));
     });
 
+    test('only unsorted: no album at all, or no other album than the chosen one', () {
+      final all = AlbumSorterSql.orderedIds(userIds: ['u'], field: SorterOrderField.taken, ascending: false, onlyUnsorted: true, afterMs: 5);
+      expect(all.sql, contains('NOT EXISTS'));
+      expect(all.sql, isNot(contains('album_id <> ?')));
+      expect(placeholders(all.sql), all.variables.length);
+
+      final one = AlbumSorterSql.orderedIds(
+        userIds: ['u1', 'u2'],
+        field: SorterOrderField.taken,
+        ascending: false,
+        albumId: 'alb',
+        onlyUnsorted: true,
+        afterMs: 5,
+      );
+      expect(one.sql, contains('o.album_id <> ?'));
+      expect(placeholders(one.sql), one.variables.length);
+      // join album, owners, other-album check, then the resume point
+      expect(one.variables.map((v) => v.value), ['alb', 'u1', 'u2', 'alb', 5]);
+    });
+
     test('membership binds one variable per photo', () {
       final statement = AlbumSorterSql.membership(['a', 'b', 'c']);
       expect(statement.variables, hasLength(3));

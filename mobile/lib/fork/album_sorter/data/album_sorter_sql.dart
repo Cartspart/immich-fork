@@ -30,6 +30,7 @@ class AlbumSorterSql {
     required SorterOrderField field,
     required bool ascending,
     String? albumId,
+    bool onlyUnsorted = false,
     int? afterMs,
     int? limit,
   }) {
@@ -44,6 +45,16 @@ class AlbumSorterSql {
     }
     variables.addAll(userIds.map(Variable.withString));
     final owners = List.filled(userIds.length, '?').join(', ');
+    // "Not filed yet": in no album, or (sorting one album) in no other album than that one.
+    var unsorted = '';
+    if (onlyUnsorted) {
+      if (albumId == null) {
+        unsorted = '\n  AND NOT EXISTS (SELECT 1 FROM remote_album_asset_entity o WHERE o.asset_id = rae.id)';
+      } else {
+        unsorted = '\n  AND NOT EXISTS (SELECT 1 FROM remote_album_asset_entity o WHERE o.asset_id = rae.id AND o.album_id <> ?)';
+        variables.add(Variable.withString(albumId));
+      }
+    }
     // Only photos strictly after [afterMs] in the chosen direction.
     var after = '';
     if (afterMs != null) {
@@ -61,7 +72,7 @@ WHERE rae.deleted_at IS NULL
   AND rae.visibility = 0
   AND rae.owner_id IN ($owners)
   AND rae.group_date IS NOT NULL
-  AND (rae.stack_id IS NULL OR rae.id = se.primary_asset_id)$after
+  AND (rae.stack_id IS NULL OR rae.id = se.primary_asset_id)$unsorted$after
 ORDER BY ${_timestamp(field)} $direction, rae.id $direction${limit == null ? '' : ' LIMIT $limit'}''';
     if (afterVariable != null) {
       variables.add(afterVariable);

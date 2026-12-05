@@ -24,7 +24,17 @@ class AlbumSorterConfig {
   /// Photo to begin with, or null for the beginning of the order.
   final String? startAssetId;
 
-  const AlbumSorterConfig({this.albumId, required this.field, required this.ascending, this.startAssetId});
+  /// Only photos that are not filed yet: in no album at all when sorting all photos, or in no album besides
+  /// [albumId] when sorting one album.
+  final bool onlyUnsorted;
+
+  const AlbumSorterConfig({
+    this.albumId,
+    required this.field,
+    required this.ascending,
+    this.startAssetId,
+    this.onlyUnsorted = false,
+  });
 }
 
 /// An album as the sorter shows it (a tile in the grid).
@@ -55,12 +65,16 @@ class AlbumSorterPrefs {
   /// later session can continue after it. A time rather than a photo id, so it still works if that photo is deleted.
   final Map<String, int> resume;
 
+  /// The start screen's "Only unsorted photos" switch (see [AlbumSorterConfig.onlyUnsorted]).
+  final bool onlyUnsorted;
+
   const AlbumSorterPrefs({
     this.field = SorterOrderField.taken,
     this.ascending = false,
     this.albumOrder = const [],
     this.gridColumns = 3,
     this.resume = const {},
+    this.onlyUnsorted = false,
   });
 
   AlbumSorterPrefs copyWith({
@@ -69,12 +83,14 @@ class AlbumSorterPrefs {
     List<String>? albumOrder,
     int? gridColumns,
     Map<String, int>? resume,
+    bool? onlyUnsorted,
   }) => AlbumSorterPrefs(
     field: field ?? this.field,
     ascending: ascending ?? this.ascending,
     albumOrder: albumOrder ?? this.albumOrder,
     gridColumns: gridColumns ?? this.gridColumns,
     resume: resume ?? this.resume,
+    onlyUnsorted: onlyUnsorted ?? this.onlyUnsorted,
   );
 
   Map<String, Object> toJson() => {
@@ -83,6 +99,7 @@ class AlbumSorterPrefs {
     'albumOrder': albumOrder,
     'gridColumns': gridColumns,
     'resume': resume,
+    'onlyUnsorted': onlyUnsorted,
   };
 
   /// Tolerant of missing or corrupt data: anything unreadable falls back to the default for that value.
@@ -102,6 +119,7 @@ class AlbumSorterPrefs {
                 if (e.key is String && e.value is num) e.key as String: (e.value as num).toInt(),
             }
           : const {},
+      onlyUnsorted: json['onlyUnsorted'] == true,
       gridColumns: json['gridColumns'] is int ? (json['gridColumns'] as int).clamp(3, 5) : 3,
     );
   }

@@ -50,6 +50,7 @@ class AppAlbumSorterOps implements AlbumSorterOps {
       field: config.field,
       ascending: config.ascending,
       albumId: config.albumId,
+      onlyUnsorted: config.onlyUnsorted,
     );
     final rows = await _db.customSelect(statement.sql, variables: statement.variables).get();
     return [for (final row in rows) row.read<String>('id')];
@@ -62,6 +63,7 @@ class AppAlbumSorterOps implements AlbumSorterOps {
       field: config.field,
       ascending: config.ascending,
       albumId: config.albumId,
+      onlyUnsorted: config.onlyUnsorted,
       afterMs: afterMs,
       limit: 1,
     );

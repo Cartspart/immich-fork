@@ -62,6 +62,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
     field: _prefs.field,
     ascending: _prefs.ascending,
     startAssetId: startId,
+    onlyUnsorted: _prefs.onlyUnsorted,
   );
 
   int? get _resumeMs => _prefs.resume[_prefs.field.name];
@@ -169,7 +170,21 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: _pickAlbum,
                   ),
-                const SizedBox(height: 20),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Only unsorted photos'),
+                  subtitle: Text(
+                    _useAlbum
+                        ? 'Skip photos that are also in another album.'
+                        : 'Skip photos that are already in an album.',
+                  ),
+                  value: _prefs.onlyUnsorted,
+                  onChanged: (value) => setState(() {
+                    _prefs = _prefs.copyWith(onlyUnsorted: value);
+                    _resetStart();
+                  }),
+                ),
+                const SizedBox(height: 12),
                 Text('Order', style: textTheme.titleSmall),
                 const SizedBox(height: 8),
                 SegmentedButton<SorterOrderField>(
