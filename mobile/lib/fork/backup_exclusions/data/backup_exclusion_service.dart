@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_sql.dart';
@@ -50,7 +51,18 @@ class BackupExclusionService {
   }
 
   Future<bool> _initialize() async {
-    final state = await _store.load();
+    var state = await _store.load();
+    if (state.deviceId == null) {
+      // First run of this version. An install that already had a list made every entry in it itself (the list could
+      // only grow here), so those entries become this install's; a fresh install has none yet.
+      final id = _newDeviceId();
+      state = state.copyWith(
+        deviceId: id,
+        entries: [for (final e in state.entries) e.device.isEmpty && state.initialized ? e.withDevice(id) : e],
+        dirty: state.dirty || (state.initialized && state.entries.isNotEmpty),
+      );
+      await _store.save(state);
+    }
     if (state.initialized) {
       if (state.dirty) {
         unawaited(_mirror());
@@ -90,10 +102,14 @@ class BackupExclusionService {
     return null;
   }
 
+  static String _newDeviceId() =>
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${Random.secure().nextInt(1 << 31).toRadixString(36)}';
+
   Future<void> add(Iterable<ExclusionEntry> entries) async {
     final state = await _store.load();
-    final merged = mergeEntries(state.entries, entries.toList());
-    await _store.save(state.copyWith(entries: merged, dirty: true));
+    final id = state.deviceId ?? _newDeviceId();
+    final merged = mergeEntries(state.entries, [for (final e in entries) e.device.isEmpty ? e.withDevice(id) : e]);
+    await _store.save(state.copyWith(deviceId: id, entries: merged, dirty: true));
     _ref.invalidate(forkExcludedChecksumsProvider);
     _scheduleMirror();
   }
@@ -123,6 +139,7 @@ class BackupExclusionService {
     final present = await sql.presentChecksums(state.checksums);
     final stale = staleEntries(
       state.entries,
+      deviceId: state.deviceId,
       presentChecksums: present,
       unhashedCount: counts.unhashed,
       localAssetCount: counts.total,

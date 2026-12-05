@@ -368,6 +368,12 @@ Rules:
   closes the menu when a touch drags past the scroll slop or completes outside the menu; touches on the button itself are left
   to the button.
 
+- **Exclusions remember their device:** each entry stores the random id of the install that excluded it (`d` in the JSON,
+  mirrored to the server). "Photo is gone from the phone" only drops entries made by *this* install, so opening the fork on a
+  new phone without the photos never clears the list. Entries from before this change are claimed once by the install that
+  already had a list; entries read from the server by a fresh install stay unclaimed (never auto-dropped, still removed when
+  the photo is live on the server or restored/deleted through the app).
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that

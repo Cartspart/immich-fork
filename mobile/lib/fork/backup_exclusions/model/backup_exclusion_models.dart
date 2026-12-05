@@ -15,9 +15,22 @@ class ExclusionEntry {
   /// Name of the phone album it was in when it was excluded (for display only).
   final String album;
 
-  const ExclusionEntry({required this.checksum, required this.addedAt, this.album = ''});
+  /// Install that excluded it (see [ExclusionState.deviceId]); empty for entries from before this was recorded.
+  /// Only the install that excluded a photo may drop it because the photo is "missing from the phone", so a new
+  /// phone without the photos never clears the list.
+  final String device;
 
-  Map<String, Object> toJson() => {'c': checksum, 't': addedAt.millisecondsSinceEpoch, 'a': album};
+  const ExclusionEntry({required this.checksum, required this.addedAt, this.album = '', this.device = ''});
+
+  ExclusionEntry withDevice(String device) =>
+      ExclusionEntry(checksum: checksum, addedAt: addedAt, album: album, device: device);
+
+  Map<String, Object> toJson() => {
+    'c': checksum,
+    't': addedAt.millisecondsSinceEpoch,
+    'a': album,
+    if (device.isNotEmpty) 'd': device,
+  };
 
   static ExclusionEntry? fromJson(Object? json) {
     if (json is! Map) {
@@ -29,10 +42,12 @@ class ExclusionEntry {
     }
     final t = json['t'];
     final a = json['a'];
+    final d = json['d'];
     return ExclusionEntry(
       checksum: c,
       addedAt: DateTime.fromMillisecondsSinceEpoch(t is num ? t.toInt() : 0),
       album: a is String ? a : '',
+      device: d is String ? d : '',
     );
   }
 }
@@ -47,19 +62,30 @@ class ExclusionState {
 
   /// Id of the hidden server album, once known.
   final String? albumId;
+
+  /// Random id of this install, made once. Stored on the entries it excludes.
+  final String? deviceId;
   final List<ExclusionEntry> entries;
 
-  const ExclusionState({this.initialized = false, this.dirty = false, this.albumId, this.entries = const []});
+  const ExclusionState({
+    this.initialized = false,
+    this.dirty = false,
+    this.albumId,
+    this.deviceId,
+    this.entries = const [],
+  });
 
   ExclusionState copyWith({
     bool? initialized,
     bool? dirty,
     String? albumId,
+    String? deviceId,
     List<ExclusionEntry>? entries,
   }) => ExclusionState(
     initialized: initialized ?? this.initialized,
     dirty: dirty ?? this.dirty,
     albumId: albumId ?? this.albumId,
+    deviceId: deviceId ?? this.deviceId,
     entries: entries ?? this.entries,
   );
 
@@ -70,6 +96,7 @@ class ExclusionState {
     'initialized': initialized,
     'dirty': dirty,
     'albumId': albumId,
+    'deviceId': deviceId,
     'items': [for (final e in entries) e.toJson()],
   };
 
@@ -82,6 +109,7 @@ class ExclusionState {
       initialized: json['initialized'] == true,
       dirty: json['dirty'] == true,
       albumId: json['albumId'] is String ? json['albumId'] as String : null,
+      deviceId: json['deviceId'] is String ? json['deviceId'] as String : null,
       entries: items is List ? items.map(ExclusionEntry.fromJson).whereType<ExclusionEntry>().toList() : const [],
     );
   }

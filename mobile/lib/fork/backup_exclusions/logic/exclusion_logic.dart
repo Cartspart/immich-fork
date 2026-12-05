@@ -12,6 +12,7 @@ List<ExclusionEntry> mergeEntries(List<ExclusionEntry> a, List<ExclusionEntry> b
         checksum: e.checksum,
         addedAt: e.addedAt.isBefore(old.addedAt) ? e.addedAt : old.addedAt,
         album: old.album.isNotEmpty ? old.album : e.album,
+        device: old.device.isNotEmpty ? old.device : e.device,
       );
     }
   }
@@ -24,8 +25,12 @@ List<ExclusionEntry> withoutChecksums(List<ExclusionEntry> entries, Set<String> 
 
 /// The entries whose photo is no longer on the device. Returns nothing unless the device data can be trusted:
 /// every photo has been hashed and the device library is not empty (e.g. permission lost).
+///
+/// Only entries excluded by this install ([deviceId]) are considered: an entry made on another phone (or from before
+/// the device was recorded) says nothing about this phone's library, so a new phone never clears the list.
 List<ExclusionEntry> staleEntries(
   List<ExclusionEntry> entries, {
+  required String? deviceId,
   required Set<String> presentChecksums,
   required int unhashedCount,
   required int localAssetCount,
@@ -33,5 +38,8 @@ List<ExclusionEntry> staleEntries(
   if (unhashedCount > 0 || localAssetCount == 0) {
     return const [];
   }
-  return entries.where((e) => !presentChecksums.contains(e.checksum)).toList();
+  if (deviceId == null) {
+    return const [];
+  }
+  return entries.where((e) => e.device == deviceId && !presentChecksums.contains(e.checksum)).toList();
 }

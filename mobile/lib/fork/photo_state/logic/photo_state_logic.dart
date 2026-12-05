@@ -76,6 +76,7 @@ Set<String> invalidExclusions(
   List<ExclusionEntry> entries, {
   required Set<String> liveOnServer,
   required Set<String> presentOnPhone,
+  required String? deviceId,
   required int unhashedCount,
   required int localAssetCount,
 }) {
@@ -84,6 +85,7 @@ Set<String> invalidExclusions(
       if (liveOnServer.contains(e.checksum)) e.checksum,
     for (final e in staleEntries(
       entries,
+      deviceId: deviceId,
       presentChecksums: presentOnPhone,
       unhashedCount: unhashedCount,
       localAssetCount: localAssetCount,

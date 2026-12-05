@@ -104,6 +104,7 @@ class PhotoStateService {
           exclusionState.entries,
           liveOnServer: server.live,
           presentOnPhone: present,
+          deviceId: exclusionState.deviceId,
           unhashedCount: counts.unhashed,
           localAssetCount: counts.total,
         );

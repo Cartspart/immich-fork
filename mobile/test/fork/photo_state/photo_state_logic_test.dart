@@ -4,7 +4,7 @@ import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
 import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
 
 WatchItem w(String c) => WatchItem(checksum: c, name: '$c.jpg', album: 'Camera', since: DateTime.utc(2026, 1, 1));
-ExclusionEntry e(String c) => ExclusionEntry(checksum: c, addedAt: DateTime.utc(2026, 1, 1));
+ExclusionEntry e(String c) => ExclusionEntry(checksum: c, addedAt: DateTime.utc(2026, 1, 1), device: 'me');
 
 void main() {
   group('derivePhotoState', () {
@@ -57,12 +57,13 @@ void main() {
       [e('a'), e('b'), e('c')],
       liveOnServer: {'a'},
       presentOnPhone: {'a', 'c'},
+      deviceId: 'me',
       unhashedCount: 0,
       localAssetCount: 10,
     );
     expect(r, {'a', 'b'});
     expect(
-      invalidExclusions([e('b')], liveOnServer: {}, presentOnPhone: {}, unhashedCount: 3, localAssetCount: 10),
+      invalidExclusions([e('b')], liveOnServer: {}, presentOnPhone: {}, deviceId: 'me', unhashedCount: 3, localAssetCount: 10),
       isEmpty,
     );
   });
