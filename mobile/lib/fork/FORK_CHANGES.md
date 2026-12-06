@@ -407,6 +407,13 @@ Rules:
   tile. Hooks: `main.dart` (init + the two error handlers), `advanced_settings.dart` (tiles), the sorter session/page.
   Limitation: a kill by Android's memory manager leaves no error, only the last memory lines and the abrupt-end flag.
 
+- **Emulator test workflow:** `.github/workflows/fork-android-emulator.yml` (manual only) + `.github/fork-emulator/` (seed script,
+  adb driver, README). It builds an x86_64 release APK, starts a throwaway Immich server in Docker with synthetic photos,
+  boots an Android emulator (KVM) and drives the app, uploading screenshots / logcat / the app's diagnostic lines. The
+  existing `fork-android-build.yml` is untouched (it stays the fast build; git tag `workflow-fast-build-backup` marks the
+  state before the emulator workflow). Test builds use `--dart-define=FORK_DIAG_STDOUT=true`, which makes
+  `ForkDiagnostics` also print its lines so logcat carries them. See `.github/fork-emulator/README.md` (incl. Tailscale plan).
+
 ## Updating to a new upstream version
 1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
 2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
