@@ -149,7 +149,7 @@ class Driver:
                 self.fill(fields[0], server_url)
                 done_server = True
                 nodes = self.nodes()
-            for pattern in (r"^(Allow|While using)", r"^(Login|Log in|Sign in)$", r"^(Next|Connect|Continue|Get started|Start)$",
+            for pattern in (r"^Wait$", r"^(Allow|While using)", r"^(Login|Log in|Sign in)$", r"^(Next|Connect|Continue|Get started|Start)$",
                             r"^(Skip|Not now|Later|Done|OK|Got it|Close|Dismiss)$"):
                 if self.tap(pattern, wait=4, nodes=nodes):
                     break
@@ -206,6 +206,7 @@ def main():
         for perm in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "POST_NOTIFICATIONS"):
             d.adb("shell", "pm", "grant", PKG, f"android.permission.{perm}")
         d.launch()
+        time.sleep(10)
         d.shot("launched")
         if not d.login(args.server_url):
             raise RuntimeError("Could not get past the login screens (see the screenshots and login_* notes)")

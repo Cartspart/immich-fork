@@ -52,4 +52,13 @@ if [ "$COUNT" -ge 25 ]; then
   album "Trips" "${IDS[@]:10:10}"
   album "Family" "${IDS[@]:20:5}"
 fi
+
+# Thumbnail generation etc. would otherwise keep the 2-core runner busy while the emulator boots (the emulator then
+# stalls: "System UI isn't responding"). Wait until the server has nothing queued.
+echo "Waiting for the server's background jobs to finish ..."
+for i in $(seq 1 100); do
+  busy="$(curl -fsS "$BASE/api/jobs" -H "$AUTH" | jq '[.. | objects | select(has("active") and has("waiting")) | (.active + .waiting)] | add // 0' 2>/dev/null || echo 0)"
+  [ "$busy" = "0" ] && break
+  sleep 3
+done
 echo "Seeded: $EMAIL / $PASSWORD"
