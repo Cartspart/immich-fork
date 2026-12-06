@@ -1,0 +1,52 @@
+name: Fork - move release tags (one-off)
+
+# One-off: points the release tags at the rewritten commits. Delete this file after it has run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Move the tags
+        run: |
+          git config user.name "tag-mover"; git config user.email "tag-mover@users.noreply.github.com"
+          while read -r tag sha; do
+            [ -z "$tag" ] && continue
+            git cat-file -e "$sha^{commit}" || { echo "missing commit $sha for $tag"; exit 1; }
+            git tag -f "$tag" "$sha"
+            git push --force origin "refs/tags/$tag"
+          done <<'MAP'
+          fork-build-5 15ec44ea0ee9d539ba43c5238657b779c00d3ddc
+          v3.4.2-fork.11 d1bdd4fa559e92812fd1ab7bc197e3f3358d9424
+          v3.4.2-fork.12 491ad30af8b24cd3b5924f41c300827033dfd44d
+          v3.4.2-fork.13 3bcf960ff56e0ae69c57c308052a428870c77dfd
+          v3.4.2-fork.15 87495a6f7cfd84a1fb108270d351472d94267fd4
+          v3.4.2-fork.16 46bb864f6e24d582a48d6c047a80fb77ccd68116
+          v3.4.2-fork.18 c3264ea3994d3878f63fdfb8fb4887a58893ab3e
+          v3.4.2-fork.21 cfa809e0b641f6e7c08e9062370a611f932884d1
+          v3.4.2-fork.22 1d301c56498ea3b340f790fc9c50eccee3a4fa41
+          v3.4.2-fork.23 b8398d68386fc6b88f23742a5a184782ccfd7867
+          v3.4.2-fork.25 0c79266d3536e806a1fd76f8ee4623fee80bbec5
+          v3.4.2-fork.26 b5b2a5a6722d97a0fe7edc5da731cbb60145559c
+          v3.4.2-fork.29 97506fddde291cb500e3fb9ff6e947e289ad7efe
+          v3.4.2-fork.30 78f5f751d9b320f24d44fb777d786c5716414316
+          v3.4.2-fork.31 31dfd99bd024741b8dc858f0b2e3366a54c98abf
+          v3.4.2-fork.32 9a1f9fce67eb9f8e587fd0892731ce7f7d69e784
+          v3.4.2-fork.33 fa38e8b2152c571fdd5335bc4f4c83c8f1a31862
+          v3.4.2-fork.34 0eb0a5bf91a6ed571488791e746a2b481b5a0d49
+          v3.4.2-fork.35 b22ffe9ccd874a46c33ad8631f419b77931404c8
+          v3.4.2-fork.36 c2fba66cfbdf2a4c7c3267b6239243a8d503e40b
+          v3.4.2-fork.37 1e869809832005eea6bea7cfe14faaffcecb265f
+          v3.4.2-fork.38 fcf90152dd29e1eb4f6cda23d019a95cf94f0390
+          v3.4.2-fork.39 17cbc7c31e4149f615870dfc3fbb6120f7faed07
+          v3.4.2-fork.40 4026f00dc144563b90096aaeaee784e03a4f4ee4
+          v3.4.2-fork.7 3a1f8c4b2e93098e5974169ada7ea34c53e87b63
+          v3.4.2-fork.9 6829f176bf789273fe3d6680039c798822457720
+          MAP
