@@ -17,6 +17,9 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'patches/**'
+      # The emulator test harness does not change the app (see fork-android-emulator.yml).
+      - '.github/fork-emulator/**'
+      - '.github/workflows/fork-android-emulator.yml'
 
 concurrency:
   group: fork-android-build-${{ github.ref }}
