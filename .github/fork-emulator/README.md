@@ -37,3 +37,10 @@ Nothing here needs changing for it, only extending:
 - The runner has open internet access, which Tailscale's relays need. The emulator has internet through the runner.
 - Add a repository secret `TS_AUTHKEY` (reusable, ephemeral, tagged) when that day comes. The embedded client's own key goes
   in the app settings in the test via `drive.py`.
+
+## Status (first runs, 2026-12-06)
+Working: server + seeding, x86_64 build, emulator boot with KVM, install, app launch, reading the screen, results pushed to the
+branch `emulator-results` (artifacts cannot be downloaded from Claude's sandbox, git can).
+Not yet working: reaching the main screen. The 2-core standard runner starves the emulator (system UI ANRs, dropped keystrokes
+while typing the server address), so login stalls. Ideas, in order: a smaller/lighter AVD (low-density profile, API 30),
+typing in small chunks with pauses, or a larger (paid) runner with 4+ cores.
