@@ -47,7 +47,7 @@ class Driver:
             f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
 
     def nodes(self, retries=4):
-        """Visible UI nodes: (text, content-desc, class, clickable, (cx, cy), bounds)."""
+        """Visible UI nodes: (text, content-desc, class, clickable, (cx, cy), bounds, password)."""
         for _ in range(retries):
             self.adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
             xml = self.adb("shell", "cat", "/sdcard/ui.xml")
@@ -63,7 +63,8 @@ class Driver:
                     continue
                 x1, y1, x2, y2 = map(int, m.groups())
                 found.append((n.get("text", ""), n.get("content-desc", ""), n.get("class", ""),
-                              n.get("clickable") == "true", ((x1 + x2) // 2, (y1 + y2) // 2), (x1, y1, x2, y2)))
+                              n.get("clickable") == "true", ((x1 + x2) // 2, (y1 + y2) // 2), (x1, y1, x2, y2),
+                              n.get("password") == "true"))
             if found:
                 return found
             time.sleep(1)
@@ -82,8 +83,8 @@ class Driver:
     def tap_xy(self, x, y):
         self.adb("shell", "input", "tap", str(x), str(y))
 
-    def tap(self, pattern, wait=1.0):
-        node = self.find(pattern)
+    def tap(self, pattern, wait=1.0, nodes=None):
+        node = self.find(pattern, nodes)
         if node is None:
             return False
         self.tap_xy(*node[4])
@@ -110,44 +111,47 @@ class Driver:
         m = re.search(r"TOTAL PSS:\s+(\d+)", out) or re.search(r"TOTAL\s+(\d+)", out)
         return int(m.group(1)) // 1024 if m else None
 
+    def fill(self, field, value):
+        self.tap_xy(*field[4])
+        time.sleep(0.5)
+        self.adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+        for _ in range(60):
+            self.adb("shell", "input", "keyevent", "KEYCODE_DEL")
+        self.type_text(value)
+        self.adb("shell", "input", "keyevent", "KEYCODE_BACK")  # hide the keyboard
+        time.sleep(0.5)
+
     def login(self, server_url):
-        """A forgiving state machine: it works out which login screen it is on from the labels it can see."""
-        for step in range(40):
+        """A forgiving state machine: it works out which login screen it is on from what it can see (one dump per step)."""
+        done_server = done_credentials = False
+        for step in range(30):
             nodes = self.nodes()
             labels = self.labels(nodes)
-            self.note(f"[login {step}] {labels[:14]}")
+            fields = sorted((n for n in nodes if "EditText" in n[2]), key=lambda n: n[4][1])
+            self.note(f"[login {step}] labels={labels[:12]} fields={len(fields)}")
             self.shot(f"login_{step}")
             if not self.alive():
                 raise RuntimeError("The app is not running (crashed during login?)")
             if self.find(r"^Albums$", nodes) and self.find(r"^(Photos|Search)$", nodes):
                 self.note("Logged in (main screen visible)")
                 return True
-            fields = [n for n in nodes if "EditText" in n[2]]
-            if fields:
-                wanted = " ".join(labels).lower()
-                for field in fields:
-                    hint = (field[0] + " " + field[1]).lower()
-                    if "password" in hint:
-                        value = PASSWORD
-                    elif "email" in hint:
-                        value = EMAIL
-                    elif "server" in hint or "url" in hint or "endpoint" in hint or "http" in hint:
-                        value = server_url
-                    elif "server" in wanted and len(fields) == 1:
-                        value = server_url
-                    else:
-                        continue
-                    self.tap_xy(*field[4])
-                    time.sleep(0.5)
-                    self.adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
-                    for _ in range(80):
-                        self.adb("shell", "input", "keyevent", "KEYCODE_DEL")
-                    self.type_text(value)
-                    self.adb("shell", "input", "keyevent", "KEYCODE_BACK")  # hide the keyboard
-                    time.sleep(0.5)
+            on_login = bool(self.find(r"^(Login|Log in|Sign in)$", nodes))
+            if fields and on_login and not done_credentials:
+                # The email field comes first, the password field second (or is flagged as a password).
+                password = next((f for f in fields if f[6]), fields[-1])
+                email = next((f for f in fields if f is not password), None)
+                if email is not None:
+                    self.fill(email, EMAIL)
+                self.fill(password, PASSWORD)
+                done_credentials = True
+                nodes = self.nodes()
+            elif fields and not on_login and not done_server and len(fields) == 1:
+                self.fill(fields[0], server_url)
+                done_server = True
+                nodes = self.nodes()
             for pattern in (r"^(Allow|While using)", r"^(Login|Log in|Sign in)$", r"^(Next|Connect|Continue|Get started|Start)$",
-                            r"^(Skip|Not now|Later|Done|OK|Got it|Close|Dismiss)$", r"Grant|Allow"):
-                if self.tap(pattern, wait=3):
+                            r"^(Skip|Not now|Later|Done|OK|Got it|Close|Dismiss)$"):
+                if self.tap(pattern, wait=4, nodes=nodes):
                     break
             else:
                 time.sleep(3)
@@ -180,7 +184,9 @@ class Driver:
         diag = [l.split("FORKDIAG ", 1)[1] for l in log.splitlines() if "FORKDIAG " in l]
         with open(os.path.join(self.out, "app_diagnostics.txt"), "w") as f:
             f.write("\n".join(diag))
-        crash = [l for l in log.splitlines() if re.search(r"FATAL EXCEPTION|Fatal signal|ANR in|has died|lowmemorykiller|Out of memory|OutOfMemory", l)]
+        crash = [l for l in log.splitlines()
+                 if re.search(r"FATAL EXCEPTION|Fatal signal|ANR in", l)
+                 or (PKG in l and re.search(r"has died|killed|OutOfMemory|lowmemorykiller", l))]
         with open(os.path.join(self.out, "crash_lines.txt"), "w") as f:
             f.write("\n".join(crash))
         return diag, crash
@@ -238,6 +244,7 @@ def main():
         details.append("last memory line: " + mem_lines[-1].strip())
 
     summary = [f"## Emulator test `{args.scenario}`: **{verdict}**", ""] + [f"- {x}" for x in details]
+    summary += ["", "Crash lines:"] + [f"    {l}" for l in crash[:10]]
     summary += ["", "<details><summary>Steps</summary>", "", "```"] + d.notes[-60:] + ["```", "</details>"]
     with open(os.path.join(args.out, "summary.md"), "w") as f:
         f.write("\n".join(summary))
