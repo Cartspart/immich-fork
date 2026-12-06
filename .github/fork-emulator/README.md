@@ -26,8 +26,8 @@ expect to adjust `drive.py` after the first screenshots.
 
 ## Going back to the plain build
 `.github/workflows/fork-android-build.yml` is untouched and remains the normal, fast way to build the arm64 APK and publish
-a release. The emulator workflow never publishes releases and never runs on push. The git tag `workflow-fast-build-backup`
-marks the commit just before the emulator workflow was added (`git checkout workflow-fast-build-backup -- .github`).
+a release. The emulator workflow never publishes releases and never runs on push. The commit `e03ddbb9eb067f0da40346e4ffb92d58fcfa42c8` (also local tag `workflow-fast-build-backup`)
+marks the commit just before the emulator workflow was added (`git checkout e03ddbb9eb067f0da40346e4ffb92d58fcfa42c8 -- .github`).
 
 ## Tailscale later
 Nothing here needs changing for it, only extending:
