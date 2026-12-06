@@ -1,0 +1,217 @@
+name: Fork - Android emulator test
+
+# FORK: builds an x86_64 test APK, starts a throwaway Immich server (Docker) filled with synthetic photos, boots an Android
+# emulator and drives the app through adb. Screenshots, screen texts, logcat and the app's diagnostic lines are uploaded as
+# the artifact `emulator-results`. MANUAL ONLY (Actions tab > Run workflow): a run takes 30-45 minutes of runner time.
+#
+# This is separate from "Fork - Android build" on purpose: that one is untouched and stays the fast way to get an APK.
+# Details, scenarios and the plan for Tailscale tests: .github/fork-emulator/README.md
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: 'What to run'
+        type: choice
+        options: [smoke, sorter-stress]
+        default: smoke
+      photo_count:
+        description: 'Photos to put on the test server'
+        default: '60'
+      swipes:
+        description: 'sorter-stress: how many quick swipes'
+        default: '150'
+      server_url:
+        description: 'Server address the emulator uses (10.0.2.2 = the runner itself)'
+        default: 'http://10.0.2.2:2283'
+      reuse_apk_from_run:
+        description: 'Run id of an earlier emulator run whose APK to reuse (skips the ~20 minute build)'
+        default: ''
+
+concurrency:
+  group: fork-android-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      REUSE: ${{ inputs.reuse_apk_from_run }}
+    steps:
+      - name: Free up disk space
+        run: |
+          nohup sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/graalvm \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
+            /usr/local/julia* /usr/share/miniconda /opt/az /usr/local/aws-cli >/dev/null 2>&1 &
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (same pin as upstream workflows)
+        with:
+          persist-credentials: false
+
+      # The server pulls and starts in the background while the app builds.
+      - name: Start a throwaway Immich server
+        run: |
+          base="$(grep -m1 '^version:' mobile/pubspec.yaml | sed -E 's/^version: *//; s/\+.*//')"
+          cd docker
+          {
+            echo "UPLOAD_LOCATION=$RUNNER_TEMP/immich-library"
+            echo "DB_DATA_LOCATION=$RUNNER_TEMP/immich-postgres"
+            echo "DB_PASSWORD=postgres"
+            echo "DB_USERNAME=postgres"
+            echo "DB_DATABASE_NAME=immich"
+          } > .env
+          mkdir -p "$RUNNER_TEMP/immich-library" "$RUNNER_TEMP/immich-postgres"
+          # The server version that matches this app; the major-version tag if that exact one does not exist.
+          for v in "v$base" v3; do
+            echo "IMMICH_VERSION=$v" > .env.version
+            if IMMICH_VERSION="$v" docker compose --env-file .env --env-file .env.version pull immich-server; then
+              cat .env.version >> .env; break
+            fi
+          done
+          docker compose up -d immich-server
+
+      # ---------------------------------------------------------------- build (skipped when reusing an APK)
+      - name: Setup Mise (Flutter, Java, Rust, openapi-generator, ...)
+        if: env.REUSE == ''
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        env:
+          MISE_DISABLE_TOOLS: restic
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          working_directory: ./mobile
+
+      - name: Setup Android SDK
+        if: env.REUSE == ''
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ''
+
+      - name: Cache Gradle and pub packages
+        if: env.REUSE == ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] test builds only
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.pub-cache
+          key: fork-deps-${{ runner.os }}-${{ hashFiles('mobile/pubspec.lock', 'mobile/android/**/*.gradle*', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: fork-deps-${{ runner.os }}-
+
+      - name: Cache Rust build
+        if: env.REUSE == ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] test builds only
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+            !native/target/**/incremental
+          # x86_64 build products differ from the arm64 ones, so this cache has its own key.
+          key: fork-rust-x64-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: fork-rust-x64-${{ runner.os }}-
+
+      - name: Cache Android SDK parts
+        if: env.REUSE == ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] test builds only
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk
+            /usr/local/lib/android/sdk/cmake
+            /usr/local/lib/android/sdk/platforms/android-33
+          key: fork-android-sdk-${{ runner.os }}-${{ hashFiles('mobile/android/**/*.gradle*', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Install dependencies
+        if: env.REUSE == ''
+        run: mise //mobile:install:ci
+
+      - name: Perform codegen
+        if: env.REUSE == ''
+        run: mise //mobile:codegen
+
+      # Release mode (like the real app) for x86_64, which is what the emulator runs. FORK_DIAG_STDOUT makes the app's
+      # diagnostic log lines appear in logcat so the harness can read them (release builds are not debuggable).
+      - name: Build release APK (x86_64)
+        if: env.REUSE == ''
+        working-directory: ./mobile
+        run: |
+          flutter build apk --release --target-platform android-x64 --dart-define=FORK_DIAG_STDOUT=true
+          mkdir -p ../emulator-apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../emulator-apk/app-x64.apk
+
+      - name: Download the APK of an earlier run
+        if: env.REUSE != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: emulator-apk
+          path: emulator-apk
+          run-id: ${{ inputs.reuse_apk_from_run }}
+          github-token: ${{ github.token }}
+
+      - name: Keep the APK for reuse
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emulator-apk
+          path: emulator-apk/app-x64.apk
+          retention-days: 7
+
+      # ---------------------------------------------------------------- server data
+      - name: Seed the test server
+        run: .github/fork-emulator/seed_server.sh http://localhost:2283 "${{ inputs.photo_count }}"
+
+      # ---------------------------------------------------------------- emulator
+      # The build leaves Gradle and Dart processes holding memory the emulator and server need.
+      - name: Free memory
+        run: |
+          (cd mobile/android 2>/dev/null && ./gradlew --stop) >/dev/null 2>&1 || true
+          pkill -f 'java|dart|flutter' >/dev/null 2>&1 || true
+          free -m
+
+      - name: Enable KVM (hardware acceleration)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This runner has no /dev/kvm, so the emulator would be far too slow. Nothing more can be done here."
+            exit 1
+          fi
+
+      - name: Run the scenario in an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APK_PATH: emulator-apk/app-x64.apk
+          SCENARIO: ${{ inputs.scenario }}
+          SERVER_URL: ${{ inputs.server_url }}
+          SWIPES: ${{ inputs.swipes }}
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048M
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot-save -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: bash .github/fork-emulator/run.sh
+
+      - name: Server logs (on failure)
+        if: failure()
+        run: docker compose -f docker/docker-compose.yml logs --tail 200 immich-server > emulator-out/server.log 2>&1 || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emulator-results
+          path: emulator-out
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f emulator-out/summary.md ]; then cat emulator-out/summary.md >> "$GITHUB_STEP_SUMMARY"; else echo "No summary was produced (the run stopped before the test started)." >> "$GITHUB_STEP_SUMMARY"; fi

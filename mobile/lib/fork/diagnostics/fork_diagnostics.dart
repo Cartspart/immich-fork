@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/widgets.dart';
 import 'package:immich_mobile/fork/diagnostics/redact.dart';
 import 'package:path/path.dart' as p;
@@ -25,6 +26,10 @@ import 'package:path_provider/path_provider.dart';
 abstract final class ForkDiagnostics {
   static const int _maxBytes = 200 * 1024;
   static const Duration _samplePeriod = Duration(seconds: 20);
+
+  /// Test builds (`--dart-define=FORK_DIAG_STDOUT=true`, used by the emulator workflow) also print every line, so a test
+  /// harness can read it from logcat without needing access to the app's private storage.
+  static const bool _echo = bool.fromEnvironment('FORK_DIAG_STDOUT');
 
   static File? _log;
   static File? _previous;
@@ -73,6 +78,9 @@ abstract final class ForkDiagnostics {
       final line = '${DateTime.now().toUtc().toIso8601String()}|$tag|$message\n';
       log.writeAsStringSync(line, mode: FileMode.append, flush: true);
       _size += line.length;
+      if (_echo) {
+        debugPrint('FORKDIAG $line');
+      }
     } catch (_) {
       // Diagnostics must never break the app.
     }
