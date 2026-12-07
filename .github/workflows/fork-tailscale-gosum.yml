@@ -7,6 +7,11 @@ name: Fork - Tailscale go.sum (one-off helper)
 
 on:
   workflow_dispatch:
+  # A dispatch needs the workflow on the default branch, so it also runs by itself when go.mod changes on this branch.
+  # Its own commit uses the built-in token, which does not start workflows again (no loop).
+  push:
+    branches: ['fork/tailscale']
+    paths: ['mobile/fork_tailscale/go.mod']
 
 permissions:
   contents: write
