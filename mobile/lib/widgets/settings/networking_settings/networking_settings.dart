@@ -5,6 +5,7 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/fork/network_switch/widgets/network_switch_section.dart'; // FORK(network-switch)
+import 'package:immich_mobile/fork/tailscale/widgets/tailscale_tile.dart'; // FORK(tailscale)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/auth/auxilary_endpoint.model.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
@@ -132,6 +133,8 @@ class NetworkingSettings extends HookConsumerWidget {
           padding: const EdgeInsets.only(top: 10.0),
           child: Divider(color: context.colorScheme.surfaceContainerHighest),
         ),
+        const TailscaleTile(), // FORK(tailscale)
+        Divider(color: context.colorScheme.surfaceContainerHighest),
         SettingsSwitchListTile(
           enabled: true,
           valueNotifier: featureEnabled,

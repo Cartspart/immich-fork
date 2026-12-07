@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:immich_mobile/fork/tailscale/widgets/tailscale_settings_page.dart';
 
-/// Settings > Advanced: opens the Tailscale page.
+/// Settings > Networking: opens the Tailscale page.
 class TailscaleTile extends StatelessWidget {
   const TailscaleTile({super.key});
 

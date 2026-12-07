@@ -453,7 +453,7 @@ Branch: `fork/tailscale` (builds are released as `v3.4.2-tailscale.N`; the main 
 Library, security model and build: `mobile/fork_tailscale/README.md`.
 
 ### What the user sees
-- Settings > Advanced > **Tailscale**: an on/off switch, status (connected, this phone's Tailscale IP, tailnet name),
+- Settings > Networking > **Tailscale**: an on/off switch, status (connected, this phone's Tailscale IP, tailnet name),
   **Sign in with Tailscale** (opens Tailscale's own sign-in page in the browser; Tailscale accounts have no passwords),
   an alternative **auth key** field, a device name, sign out, "forget this device here" and a privacy summary.
 - Then use the server's Tailscale address in the normal login screen (`http://100.x.y.z:2283` or `http://homeserver:2283`).
@@ -479,7 +479,7 @@ Library, security model and build: `mobile/fork_tailscale/README.md`.
 | `android/.../MainActivity.kt` | `TailscaleChannel.setUp(...)` |
 | `android/app/build.gradle`, `proguard-rules.pro`, `mobile/.gitignore` | AAR dependency, keep rules, ignore `android/app/libs/` |
 | `lib/utils/bootstrap.dart` | `await installForkTailscale()` at the start of `initDomain` |
-| `lib/widgets/settings/advanced_settings.dart` | `const TailscaleTile()` |
+| `lib/widgets/settings/networking_settings/networking_settings.dart` | `const TailscaleTile()` (it used to be in Advanced) |
 | `.github/workflows/fork-android-build.yml`, `fork-android-emulator.yml` | build the AAR first (composite action `.github/actions/fork-tailscale-aar`); non-main fork branches release as `-<branch>.N` |
 
 ### Tests
@@ -498,7 +498,13 @@ Builds on Immich's own "Automatic URL switching" (Settings > Networking) instead
    node to be running (stops early if sign-in is needed). Non-Tailscale setups are not delayed.
 3. **Detect home by reachability** (off by default): the local address answering (1.5 s probe) counts as home on any network; no
    location permission. Risk: another LAN with the same address would match. The saved Wi-Fi name check stays the default.
-4. Two switches in Settings > Networking (stored as `fork.network_switch.prefs`).
+4. Two switches in Settings > Networking (stored as `fork.network_switch.prefs`), and a "What do these settings do?" help card that
+   explains every option on the screen.
+5. **Toast** "Switched to your local network / Tailscale / your remote server" when the live switch changes the address.
+6. **Tailscale address in External network**: while connected, the Tailscale page adds the address the app is logged in with (if it is
+   a Tailscale address) to the top of External network; otherwise a "Server address on Tailscale" field checks an address and adds
+   it. Tailscale addresses show a "Tailscale" tag in the list (derived from the address, nothing extra is stored). Automatic URL
+   switching is not turned on for you.
 
 ### Upstream hook points
 | File | Change |
@@ -507,5 +513,7 @@ Builds on Immich's own "Automatic URL switching" (Settings > Networking) instead
 | `lib/services/api.service.dart` | optional `probeTimeout` through `resolveAndSetEndpoint` / `resolveEndpoint` / `_isEndpointAvailable` (default 5 s, unchanged) |
 | `lib/providers/app_life_cycle.provider.dart` | `appStateProvider` starts `networkWatcherProvider` |
 | `lib/widgets/settings/networking_settings/networking_settings.dart` | `NetworkSwitchSection` |
+| `lib/widgets/settings/networking_settings/endpoint_input.dart` | `title: TailscaleLabel(...)` |
+| `lib/fork/tailscale/widgets/tailscale_settings_page.dart` | `TailscaleServerCard` while connected |
 
-Tests: `test/fork/network_switch/network_switch_test.dart`.
+Tests: `test/fork/network_switch/network_switch_test.dart`, `endpoint_kind_test.dart`.

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/fork/network_switch/widgets/tailscale_label.dart'; // FORK(network-switch)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/auth/auxilary_endpoint.model.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
@@ -113,6 +114,7 @@ class EndpointInputState extends ConsumerState<EndpointInput> {
           status: auxCheckStatus,
           enabled: widget.enabled,
         ),
+        title: TailscaleLabel(url: controller.text), // FORK(network-switch)
         subtitle: ImmichURLInput(
           enabled: widget.enabled,
           autovalidateMode: .onUserInteraction,

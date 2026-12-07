@@ -1,0 +1,41 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/fork/network_switch/logic/endpoint_kind.dart';
+
+void main() {
+  test('endpoint identity ignores scheme default ports, /api and case', () {
+    expect(endpointIdentity('http://Box.ts.net:2283/api'), 'box.ts.net:2283');
+    expect(endpointIdentity('100.64.0.5:2283'), '100.64.0.5:2283');
+    expect(endpointIdentity('https://photos.example.com'), 'photos.example.com:443');
+    expect(endpointIdentity(''), isNull);
+    expect(endpointIdentity(null), isNull);
+  });
+
+  test('sameEndpoint', () {
+    expect(sameEndpoint('http://192.168.1.10:2283/api', 'http://192.168.1.10:2283'), isTrue);
+    expect(sameEndpoint('http://192.168.1.10:2283', 'http://192.168.1.11:2283'), isFalse);
+    expect(sameEndpoint(null, null), isFalse);
+  });
+
+  test('classifies local, tailscale and remote addresses', () {
+    const local = 'http://192.168.1.10:2283';
+    expect(classifyEndpoint('http://192.168.1.10:2283/api', localEndpoint: local), EndpointKind.local);
+    expect(classifyEndpoint('http://100.64.0.5:2283/api', localEndpoint: local), EndpointKind.tailscale);
+    expect(classifyEndpoint('https://photos.example.com/api', localEndpoint: local), EndpointKind.remote);
+    expect(classifyEndpoint('https://photos.example.com/api'), EndpointKind.remote);
+  });
+
+  test('switch messages', () {
+    expect(switchMessage(EndpointKind.local), contains('local'));
+    expect(switchMessage(EndpointKind.tailscale), contains('Tailscale'));
+    expect(switchMessage(EndpointKind.remote), contains('remote'));
+  });
+
+  test('withEndpointFirst puts a new address first and keeps an existing one in place', () {
+    expect(withEndpointFirst(['https://a.example.com'], 'http://100.64.0.5:2283'), [
+      'http://100.64.0.5:2283',
+      'https://a.example.com',
+    ]);
+    final existing = ['https://a.example.com', 'http://100.64.0.5:2283'];
+    expect(identical(withEndpointFirst(existing, 'http://100.64.0.5:2283/api'), existing), isTrue);
+  });
+}

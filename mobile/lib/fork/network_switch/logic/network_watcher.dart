@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/fork/network_switch/data/network_switch_prefs_store.dart';
+import 'package:immich_mobile/fork/network_switch/logic/endpoint_kind.dart';
 import 'package:immich_mobile/fork/network_switch/logic/network_switch_logic.dart';
 import 'package:immich_mobile/fork/network_switch/model/network_switch_prefs.dart';
 import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
@@ -12,6 +13,7 @@ import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/providers/websocket.provider.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
+import 'package:immich_ui/immich_ui.dart';
 import 'package:logging/logging.dart';
 
 /// A stable text form of a connectivity state, used to tell real changes from repeated reports.
@@ -119,6 +121,9 @@ class NetworkWatcher {
     _ref.read(websocketProvider.notifier).disconnect();
     await _ref.read(serverInfoProvider.notifier).getServerVersion();
     _ref.read(websocketProvider.notifier).connect();
+
+    final kind = classifyEndpoint(after, localEndpoint: _ref.read(appConfigProvider).network.localEndpoint);
+    const SnackbarManager().show(switchMessage(kind), SnackbarType.info, duration: const Duration(seconds: 3));
   }
 
   void dispose() {

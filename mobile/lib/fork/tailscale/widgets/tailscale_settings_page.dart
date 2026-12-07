@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/fork/network_switch/widgets/tailscale_server_card.dart'; // FORK(network-switch)
 import 'package:immich_mobile/fork/tailscale/model/tailscale_models.dart';
 import 'package:immich_mobile/fork/tailscale/providers/tailscale_controller.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// Settings > Advanced > Tailscale: reach the home server through Tailscale without another app.
+/// Settings > Networking > Tailscale: reach the home server through Tailscale without another app.
 class TailscaleSettingsPage extends ConsumerStatefulWidget {
   const TailscaleSettingsPage({super.key});
 
@@ -115,6 +116,7 @@ class _TailscaleSettingsPageState extends ConsumerState<TailscaleSettingsPage> {
             )
           else ...[
             _StatusCard(status: status),
+            if (status.enabled && status.state == TailscaleState.running) const TailscaleServerCard(), // FORK(network-switch)
             SwitchListTile(
               title: const Text('Connect through Tailscale'),
               subtitle: const Text('Use your tailnet for the server address'),
