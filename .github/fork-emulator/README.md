@@ -21,9 +21,6 @@ an outside tap closes it, re-sorting oldest/newest first changes the first date)
 run) and `sorter-stress` (open the Album sorter and swipe quickly
 N times, sampling memory and checking the app stays alive).
 
-**Video:** every run records the screen in 3-minute chunks (`rec_1.mp4`, ...), found in the run's downloadable artifact `emulator-results`
-(not on the `emulator-results` branch, which only keeps screenshots and texts).
-
 **Re-running faster:** the APK is kept as artifact `emulator-apk`; pass the run id as `reuse_apk_from_run` to skip the build
 when only the driver script (`drive.py`) changed.
 

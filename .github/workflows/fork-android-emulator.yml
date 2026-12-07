@@ -224,7 +224,6 @@ jobs:
           [ -d emulator-out ] || exit 0
 
           rm -rf /tmp/results && mkdir /tmp/results && cp -r emulator-out/. /tmp/results/
-          rm -f /tmp/results/*.mp4   # the videos stay in the downloadable artifact only (too big for the branch)
           cd /tmp/results
           # Smaller screenshots keep the branch light.
           git init -q -b emulator-results
