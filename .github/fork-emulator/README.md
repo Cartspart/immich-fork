@@ -15,7 +15,10 @@ minutes of runner time (it counts against the private-repo minutes of the plan).
 4. Results are uploaded as the artifact `emulator-results`: `summary.md`, numbered screenshots, `app_diagnostics.txt`,
    `crash_lines.txt`, `logcat_full.txt` (and `server.log` when something fails).
 
-**Scenarios:** `smoke` (launch, log in, reach the main screen) and `sorter-stress` (then open the Album sorter and swipe quickly
+**Scenarios:** `smoke` (launch, log in, reach the main screen), `view-menu` (the timeline's View menu: opens, a second press closes it,
+an outside tap closes it, re-sorting oldest/newest first changes the first date), `sorter` (album sorter: counts with and without
+"Only unsorted photos", quick swipes advance several photos, filing keeps the total, undo), `all-ui` (view-menu then sorter in one
+run) and `sorter-stress` (open the Album sorter and swipe quickly
 N times, sampling memory and checking the app stays alive).
 
 **Re-running faster:** the APK is kept as artifact `emulator-apk`; pass the run id as `reuse_apk_from_run` to skip the build

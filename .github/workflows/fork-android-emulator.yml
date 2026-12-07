@@ -13,7 +13,7 @@ on:
       scenario:
         description: 'What to run'
         type: choice
-        options: [smoke, sorter-stress]
+        options: [smoke, view-menu, sorter, all-ui, sorter-stress]
         default: smoke
       photo_count:
         description: 'Photos to put on the test server'
@@ -189,6 +189,7 @@ jobs:
           SCENARIO: ${{ inputs.scenario }}
           SERVER_URL: ${{ inputs.server_url }}
           SWIPES: ${{ inputs.swipes }}
+          PHOTO_COUNT: ${{ inputs.photo_count }}
         with:
           api-level: 34
           target: google_apis

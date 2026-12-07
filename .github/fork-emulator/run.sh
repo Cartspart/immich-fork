@@ -5,6 +5,6 @@ set -uo pipefail
 adb shell settings put global hide_error_dialogs 1
 adb install -r -g "$APK_PATH"
 adb logcat -c
-python3 .github/fork-emulator/drive.py "$SCENARIO" "$SERVER_URL" emulator-out --swipes "$SWIPES"
+python3 .github/fork-emulator/drive.py "$SCENARIO" "$SERVER_URL" emulator-out --swipes "$SWIPES" --photos "${PHOTO_COUNT:-60}"
 status=$?
 exit $status

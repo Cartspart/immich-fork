@@ -6,7 +6,7 @@ saves screenshots, screen texts, logcat and a summary into the output folder, wh
 needs a special test build: any APK works. The app's own diagnostic lines are read from logcat (`FORKDIAG`, printed
 when the APK is built with --dart-define=FORK_DIAG_STDOUT=true).
 
-Usage: drive.py <scenario: smoke|sorter-stress> <server-url> <out-dir> [--swipes N]
+Usage: drive.py <scenario: smoke|view-menu|sorter|all-ui|sorter-stress> <server-url> <out-dir> [--swipes N] [--photos N]
 """
 import argparse
 import os
@@ -27,6 +27,7 @@ class Driver:
         self.shots = 0
         os.makedirs(out, exist_ok=True)
         self.notes = []
+        self.checks = []
 
     # ---------------------------------------------------------------- adb
     def adb(self, *args, check=False, timeout=60):
@@ -176,6 +177,65 @@ class Driver:
             time.sleep(2)
         return False
 
+    # ---------------------------------------------------------------- checks
+    def check(self, name, ok, detail=""):
+        """Records one assertion: the scenario carries on, the summary lists every pass and fail."""
+        self.checks.append((name, bool(ok), detail))
+        self.note(f"[check] {'ok  ' if ok else 'FAIL'} {name} {detail}".rstrip())
+        if not ok:
+            self.shot("check_failed_" + re.sub(r"\W+", "_", name)[:30])
+        return bool(ok)
+
+    def visible(self, pattern, nodes=None):
+        return self.find(pattern, nodes) is not None
+
+    def back(self, wait=1.5):
+        self.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(wait)
+
+    def open_view_menu(self):
+        if not self.tap(r"^View options$", wait=1.2):
+            return False
+        return self.visible(r"^Sort by", self.nodes())
+
+    def first_date_label(self):
+        for label in self.labels():
+            if re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), ", label):
+                return label
+        return None
+
+    def counter(self, nodes=None):
+        """The sorter's app-bar title '3 / 35' as (index, total), or None."""
+        for label in self.labels(nodes):
+            m = re.match(r"^(\d+) / (\d+)$", label.strip())
+            if m:
+                return int(m.group(1)), int(m.group(2))
+        return None
+
+    def open_setup(self):
+        self.tap(r"^Albums(\n|$)", wait=2)
+        if not self.tap(r"Album sorter", wait=3):
+            return False
+        return self.visible(r"Start sorting", self.nodes())
+
+    def start_session(self):
+        """Taps Start sorting and returns the counter once the carousel shows it (None if it never does)."""
+        for _ in range(3):
+            self.tap(r"Start sorting", wait=4)
+            for _ in range(5):
+                c = self.counter()
+                if c:
+                    return c
+                time.sleep(2)
+        return None
+
+    def leave_session(self):
+        for _ in range(3):
+            self.back()
+            if self.visible(r"Start sorting", self.nodes()):
+                return True
+        return False
+
     # ---------------------------------------------------------------- results
     def collect_logs(self):
         log = self.adb("logcat", "-d", "-v", "time", timeout=120)
@@ -192,12 +252,108 @@ class Driver:
         return diag, crash
 
 
+def scenario_view_menu(d):
+    """The timeline's View menu: opens, toggles shut on a second press, closes on an outside tap, and re-sorts."""
+    w, h = d.screen_size()
+    d.check("menu opens", d.open_view_menu())
+    d.shot("menu_open")
+    d.tap(r"^View options$", wait=1.2)
+    d.check("second press on the button closes it", not d.visible(r"^Sort by", d.nodes()))
+    d.check("menu opens again", d.open_view_menu())
+    d.adb("shell", "input", "tap", str(w // 2), str(int(h * 0.7)))
+    time.sleep(1.5)
+    closed = not d.visible(r"^Sort by", d.nodes())
+    d.check("a tap outside closes it", closed)
+    if not d.visible(r"^View options$", d.nodes()):  # the tap may have opened a photo: get back to the timeline
+        d.note("outside tap went through to the page below (photo opened); going back")
+        d.back()
+    before = d.first_date_label()
+    d.check("timeline shows dates", before is not None, str(before))
+    d.check("menu opens a third time", d.open_view_menu())
+    d.tap(r"^Sort by", wait=1.2)
+    d.shot("sort_choices")
+    d.check("sort choices listed", d.visible(r"oldest first", d.nodes()))
+    d.tap(r"^Date taken \(oldest first\)", wait=2)
+    if d.visible(r"^Sort by", d.nodes()):
+        d.tap(r"^View options$", wait=1.2)
+    time.sleep(2)
+    d.shot("sorted_oldest")
+    after = d.first_date_label()
+    d.check("oldest-first changes the first date", after is not None and after != before, f"{before} -> {after}")
+    if d.open_view_menu():  # put the default order back
+        d.tap(r"^Sort by", wait=1.2)
+        d.tap(r"^Date taken \(newest first\)", wait=2)
+        if d.visible(r"^Sort by", d.nodes()):
+            d.tap(r"^View options$", wait=1.2)
+    d.check("newest-first restores the first date", d.first_date_label() == before, str(d.first_date_label()))
+
+
+def scenario_sorter(d, photos):
+    """The album sorter: counts, 'Only unsorted photos', quick swipes, filing without losing photos, undo."""
+    unsorted = photos - 25 if photos >= 25 else photos  # what seed_server.sh leaves out of every album
+    if not d.check("setup page opens", d.open_setup()):
+        return
+    d.shot("setup")
+    # The option may be remembered from an earlier run, so run once as found and once toggled, then compare.
+    first = d.start_session()
+    d.check("session starts", first is not None, str(first))
+    if first is None:
+        return
+    d.shot("session_a")
+    d.check("session ends cleanly", d.leave_session())
+    d.tap(r"Only unsorted photos", wait=1)
+    second = d.start_session()
+    d.check("session starts with the option toggled", second is not None, str(second))
+    if second is None:
+        return
+    totals = sorted([first[1], second[1]])
+    d.check("'Only unsorted photos' changes the count", totals[0] != totals[1], f"{first[1]} vs {second[1]}")
+    d.check("all photos are counted", totals[1] == photos, f"{totals[1]} (expected {photos})")
+    d.check("only unsorted photos are counted", totals[0] == unsorted, f"{totals[0]} (expected {unsorted})")
+    # Make sure the carousel is on the 'unsorted only' run for the rest.
+    if second[1] != totals[0]:
+        d.leave_session()
+        d.tap(r"Only unsorted photos", wait=1)
+        second = d.start_session()
+        if second is None:
+            d.check("restart on unsorted only", False)
+            return
+    total = second[1]
+    # Quick swipes, one after the other without waiting for the page to settle.
+    start = d.counter()[0]
+    for _ in range(4):
+        d.scroll_swipe("left", ms=60)
+        time.sleep(0.05)
+    time.sleep(1.5)
+    now = d.counter()
+    d.check("quick swipes advance several photos", now is not None and now[0] - start >= 3, f"{start} -> {now[0] if now else None}")
+    d.shot("after_quick_swipes")
+    d.scroll_swipe("right", ms=80)
+    time.sleep(1.2)
+    back = d.counter()
+    d.check("swiping back goes one photo back", back is not None and now is not None and back[0] == now[0] - 1, f"{now} -> {back}")
+    # File one photo into an album: it must not vanish from the carousel.
+    idx = back[0]
+    if d.tap(r"^Cats", wait=2.5):
+        after = d.counter()
+        d.shot("after_filing")
+        d.check("filing moves on to the next photo", after is not None and after[0] == idx + 1, f"{idx} -> {after}")
+        d.check("the total does not shrink after filing", after is not None and after[1] == total, f"{total} -> {after[1] if after else None}")
+        if d.tap(r"^Undo$", wait=2):
+            undone = d.counter()
+            d.check("undo returns to the filed photo", undone is not None and undone[0] == idx, f"{after} -> {undone}")
+    else:
+        d.check("album chip 'Cats' found", False, str(d.labels()[:20]))
+    d.check("app still alive", d.alive())
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("scenario", choices=["smoke", "sorter-stress"])
+    ap.add_argument("scenario", choices=["smoke", "view-menu", "sorter", "all-ui", "sorter-stress"])
     ap.add_argument("server_url")
     ap.add_argument("out")
     ap.add_argument("--swipes", type=int, default=150)
+    ap.add_argument("--photos", type=int, default=60)
     args = ap.parse_args()
 
     d = Driver(args.out)
@@ -212,7 +368,18 @@ def main():
             raise RuntimeError("Could not get past the login screens (see the screenshots and login_* notes)")
         d.shot("main")
 
-        if args.scenario == "sorter-stress":
+        if args.scenario in ("view-menu", "all-ui"):
+            scenario_view_menu(d)
+        if args.scenario == "all-ui":
+            for _ in range(3):  # back to the Photos tab for the next scenario
+                if d.visible(r"^View options$", d.nodes()):
+                    break
+                d.back()
+        if args.scenario in ("sorter", "all-ui"):
+            scenario_sorter(d, args.photos)
+        elif args.scenario == "view-menu":
+            pass
+        elif args.scenario == "sorter-stress":
             if not d.open_sorter():
                 raise RuntimeError("Could not open the album sorter")
             memory = []
@@ -244,9 +411,14 @@ def main():
         details.append("first memory line: " + mem_lines[0].strip())
         details.append("last memory line: " + mem_lines[-1].strip())
 
+    failed = [c for c in d.checks if not c[1]]
+    if failed:
+        verdict = "FAIL"
+        details.append(f"{len(failed)} of {len(d.checks)} checks failed")
     summary = [f"## Emulator test `{args.scenario}`: **{verdict}**", ""] + [f"- {x}" for x in details]
+    summary += ["", "Checks:"] + [f"- {'ok' if ok else '**FAIL**'}: {n} {x}".rstrip() for n, ok, x in d.checks]
     summary += ["", "Crash lines:"] + [f"    {l}" for l in crash[:10]]
-    summary += ["", "<details><summary>Steps</summary>", "", "```"] + d.notes[-60:] + ["```", "</details>"]
+    summary += ["", "<details><summary>Steps</summary>", "", "```"] + d.notes[-120:] + ["```", "</details>"]
     with open(os.path.join(args.out, "summary.md"), "w") as f:
         f.write("\n".join(summary))
     print("\n".join(summary))
