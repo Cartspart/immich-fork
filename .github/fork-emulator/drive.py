@@ -132,7 +132,7 @@ class Driver:
             self.shot(f"login_{step}")
             if not self.alive():
                 raise RuntimeError("The app is not running (crashed during login?)")
-            if self.find(r"^Albums$", nodes) and self.find(r"^(Photos|Search)$", nodes):
+            if self.find(r"^Albums(\n|$)", nodes) and self.find(r"^(Photos|Search)(\n|$)", nodes):
                 self.note("Logged in (main screen visible)")
                 return True
             on_login = bool(self.find(r"^(Login|Log in|Sign in)$", nodes))
@@ -164,7 +164,7 @@ class Driver:
         self.adb("shell", "input", "swipe", str(a), str(y), str(b), str(y), str(ms))
 
     def open_sorter(self):
-        self.tap(r"^Albums$", wait=2)
+        self.tap(r"^Albums(\n|$)", wait=2)
         self.shot("albums_tab")
         if not self.tap(r"Album sorter", wait=3):
             return False
