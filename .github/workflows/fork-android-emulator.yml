@@ -67,6 +67,12 @@ jobs:
         with:
           packages: ''
 
+      # FORK(tailscale): the embedded Tailscale library (Go), compiled before the app so Gradle can include it.
+      - name: Build the Tailscale library (x86_64, for the emulator)
+        uses: ./.github/actions/fork-tailscale-aar
+        with:
+          targets: android/amd64
+
       - name: Cache Gradle and pub packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] test builds only
         with:

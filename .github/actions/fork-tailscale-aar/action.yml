@@ -1,0 +1,60 @@
+name: Build the Tailscale library (AAR)
+description: >
+  FORK(tailscale): compiles mobile/fork_tailscale (Go + tailscale.com/tsnet) into mobile/android/app/libs/forktailscale.aar
+  with gomobile. Needs the Android NDK (present on GitHub's ubuntu runners). Used by the build and emulator workflows.
+
+inputs:
+  targets:
+    description: 'gomobile -target value'
+    default: 'android/arm64'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version-file: mobile/fork_tailscale/go.mod
+        cache-dependency-path: mobile/fork_tailscale/go.sum
+
+    - name: Build forktailscale.aar
+      shell: bash
+      working-directory: mobile/fork_tailscale
+      env:
+        INPUT_TARGETS: ${{ inputs.targets }}
+      run: |
+        set -euo pipefail
+        # go.sum must be committed: the build refuses to change it (-mod=readonly), so every dependency is checked
+        # against a hash that was reviewed in a commit.
+        export GOFLAGS=-mod=readonly
+        go mod verify
+
+        # gomobile at exactly the version go.mod pins (tools.go).
+        gomobile_version="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
+        go install "golang.org/x/mobile/cmd/gomobile@${gomobile_version}"
+        export PATH="$(go env GOPATH)/bin:$PATH"
+
+        # An NDK the runner already has (the Flutter build installs its own for the Rust code).
+        ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+        if [ -z "$ndk" ]; then
+          ndk="$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n1)"
+        fi
+        [ -n "$ndk" ] || { echo "::error::No Android NDK found for gomobile"; exit 1; }
+        export ANDROID_NDK_HOME="$ndk"
+        echo "Using NDK: $ndk"
+
+        gomobile init
+
+        # Build tags switch off parts of Tailscale this app never needs. The first group removes everything that
+        # uploads logs or phones home (logtail, flow logs, update checks); the rest only makes the library smaller.
+        tags="ts_omit_logtail,ts_omit_netlog,ts_omit_clientupdate,ts_omit_ssh,ts_omit_taildrop,ts_omit_drive,ts_omit_webclient,ts_omit_tpm,ts_omit_kube,ts_omit_aws,ts_omit_systray,ts_omit_syspolicy,ts_omit_doctor,ts_omit_posture,ts_omit_relayserver"
+
+        mkdir -p ../android/app/libs
+        gomobile bind -v \
+          -target="$INPUT_TARGETS" \
+          -androidapi 26 \
+          -tags "$tags" \
+          -trimpath \
+          -ldflags "-s -w" \
+          -o ../android/app/libs/forktailscale.aar \
+          ./forkts
+        ls -l ../android/app/libs/forktailscale.aar

@@ -7,6 +7,7 @@ import 'package:flutter_hooks/flutter_hooks.dart' hide Store;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/services/log.service.dart';
 import 'package:immich_mobile/fork/diagnostics/diagnostics_tiles.dart'; // FORK(diagnostics)
+import 'package:immich_mobile/fork/tailscale/widgets/tailscale_tile.dart'; // FORK(tailscale)
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
@@ -177,6 +178,7 @@ class AdvancedSettings extends HookConsumerWidget {
         },
       ),
       const DiagnosticsTiles(), // FORK(diagnostics)
+      const TailscaleTile(), // FORK(tailscale)
       const SizedBox(height: 60),
     ];
 

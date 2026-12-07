@@ -71,3 +71,6 @@ lib/generated/
 
 # Flutter widget previews cache
 .widget_preview/
+
+# FORK(tailscale): built by CI from mobile/fork_tailscale, never committed
+android/app/libs/

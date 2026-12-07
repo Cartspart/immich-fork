@@ -1,0 +1,50 @@
+name: Fork - Tailscale go.sum (one-off helper)
+
+# FORK(tailscale): the sandbox that writes this code cannot download Go modules, so go.sum could not be generated there.
+# Run this once (Actions -> "Run workflow") on the fork/tailscale branch: it resolves the dependencies, VERIFIES them against
+# Go's public checksum database (sum.golang.org), and commits go.sum. From then on the build uses -mod=readonly, so any
+# changed dependency fails the build instead of being silently accepted. Re-run it only when go.mod changes on purpose.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gosum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (same pin as upstream workflows)
+        with:
+          persist-credentials: true # needed to push the go.sum commit
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: mobile/fork_tailscale/go.mod
+          cache: false
+
+      - name: Resolve and verify dependencies
+        working-directory: mobile/fork_tailscale
+        env:
+          GOFLAGS: -mod=mod
+        run: |
+          set -euo pipefail
+          go get golang.org/x/mobile/bind
+          go mod tidy
+          go mod verify
+          go list -m all | head -n 5
+          echo "--- compile check of the tsnet glue (same build tags as the Android build)"
+          go build -tags "ts_omit_logtail,ts_omit_netlog,ts_omit_clientupdate,ts_omit_ssh,ts_omit_taildrop,ts_omit_drive,ts_omit_webclient,ts_omit_tpm,ts_omit_kube,ts_omit_aws,ts_omit_systray,ts_omit_syspolicy,ts_omit_doctor,ts_omit_posture,ts_omit_relayserver" ./forkts
+          echo "--- unit tests"
+          go test -race ./internal/...
+
+      - name: Commit go.mod and go.sum
+        run: |
+          git config user.name "fork-bot"
+          git config user.email "fork-bot@users.noreply.github.com"
+          git add mobile/fork_tailscale/go.mod mobile/fork_tailscale/go.sum
+          git diff --cached --quiet && { echo "go.sum already up to date"; exit 0; }
+          git commit -q -m "tailscale: pin Go dependencies (go.sum, verified against sum.golang.org)"
+          git push

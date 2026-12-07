@@ -13,6 +13,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import app.alextran.immich.fork.tailscale.ForkTailscaleProxy // FORK(tailscale)
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -67,7 +68,7 @@ class ImmichAPI(cfg: ServerConfig) {
 
   suspend fun fetchSearchResults(filters: SearchFilters): List<Asset> = withContext(Dispatchers.IO) {
     val url = buildRequestURL("/search/random")
-    val connection = (url.openConnection() as HttpURLConnection).apply {
+    val connection = (ForkTailscaleProxy.open(url) /* FORK(tailscale) */ as HttpURLConnection).apply {
       requestMethod = "POST"
       setRequestProperty("Content-Type", "application/json")
       applyCustomHeaders()
@@ -90,7 +91,7 @@ class ImmichAPI(cfg: ServerConfig) {
   suspend fun fetchMemory(date: LocalDate): List<MemoryResult> = withContext(Dispatchers.IO) {
     val iso8601 = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
     val url = buildRequestURL("/memories", listOf("for" to iso8601))
-    val connection = (url.openConnection() as HttpURLConnection).apply {
+    val connection = (ForkTailscaleProxy.open(url) /* FORK(tailscale) */ as HttpURLConnection).apply {
       requestMethod = "GET"
       applyCustomHeaders()
     }
@@ -102,7 +103,7 @@ class ImmichAPI(cfg: ServerConfig) {
 
   suspend fun fetchImage(asset: Asset): Bitmap = withContext(Dispatchers.IO) {
     val url = buildRequestURL("/assets/${asset.id}/thumbnail", listOf("size" to "preview", "edited" to "true"))
-    val connection = url.openConnection()
+    val connection = ForkTailscaleProxy.open(url) /* FORK(tailscale) */
     val data = connection.getInputStream().readBytes()
     BitmapFactory.decodeByteArray(data, 0, data.size)
       ?: throw Exception("Invalid image data")
@@ -110,7 +111,7 @@ class ImmichAPI(cfg: ServerConfig) {
 
   suspend fun fetchAlbums(): List<Album> = withContext(Dispatchers.IO) {
     val url = buildRequestURL("/albums")
-    val connection = (url.openConnection() as HttpURLConnection).apply {
+    val connection = (ForkTailscaleProxy.open(url) /* FORK(tailscale) */ as HttpURLConnection).apply {
       requestMethod = "GET"
       applyCustomHeaders()
     }

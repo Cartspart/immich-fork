@@ -14,6 +14,7 @@ import app.alextran.immich.core.HttpClientManager
 import app.alextran.immich.core.ImmichPlugin
 import app.alextran.immich.core.NetworkApiPlugin
 import app.alextran.immich.fork.CopyImageChannel // FORK(copy-image)
+import app.alextran.immich.fork.tailscale.TailscaleChannel // FORK(tailscale)
 import me.albemala.native_video_player.NativeVideoPlayerPlugin
 import app.alextran.immich.images.LocalImageApi
 import app.alextran.immich.images.LocalImagesImpl
@@ -35,6 +36,7 @@ class MainActivity : FlutterFragmentActivity() {
     registerPlugins(this, flutterEngine)
     flutterEngine.plugins.add(PasskeyPlugin())
     CopyImageChannel.setUp(this, flutterEngine.dartExecutor.binaryMessenger) // FORK(copy-image)
+    TailscaleChannel.setUp(flutterEngine.dartExecutor.binaryMessenger) // FORK(tailscale)
   }
 
   override fun onNewIntent(intent: Intent) {

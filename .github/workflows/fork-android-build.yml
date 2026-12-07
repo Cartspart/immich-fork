@@ -64,6 +64,12 @@ jobs:
         with:
           packages: ''
 
+      # FORK(tailscale): the embedded Tailscale library (Go), compiled before the app so Gradle can include it.
+      - name: Build the Tailscale library (arm64)
+        uses: ./.github/actions/fork-tailscale-aar
+        with:
+          targets: android/arm64
+
       # A FIXED signing key makes every build installable over the previous one (keeping your login and local data).
       # Without it Gradle falls back to a throwaway debug key that is different on every GitHub run, so Android
       # refuses the update and you would have to uninstall first (which wipes the app's data).
@@ -161,7 +167,13 @@ jobs:
         working-directory: ./mobile
         run: |
           base="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version: *//')"
-          name="${base%%+*}-fork.${{ github.run_number }}"
+          # Builds from the main fork branch are "-fork.N"; builds from any other fork/* branch carry the branch name
+          # ("-tailscale.N" for fork/tailscale) so they are never mistaken for the main line.
+          channel="fork"
+          if [ "${GITHUB_REF_NAME}" != "fork/timeline-view-v3.4.2" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+            channel="$(echo "${GITHUB_REF_NAME#fork/}" | tr -c 'a-zA-Z0-9\n' '-' | sed 's/-*$//')"
+          fi
+          name="${base%%+*}-${channel}.${{ github.run_number }}"
           code="$(( ${base##*+} + ${{ github.run_number }} ))"
           echo "version=$name" >> "$GITHUB_OUTPUT"
           flutter build apk --release --target-platform android-arm64 --build-name "$name" --build-number "$code"

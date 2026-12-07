@@ -45,3 +45,7 @@
 -keep class okio.** { *; }
 -keep class com.example.ok_http.** { *; }
 ##---------------End: proguard configuration for ok_http JNI ----------
+
+# FORK(tailscale): the Go library (gomobile) is reached through JNI by class and method name.
+-keep class go.** { *; }
+-keep class forkts.** { *; }

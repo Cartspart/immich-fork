@@ -446,3 +446,43 @@ after codegen so a compile error stops the run ~10 min earlier, and skips builds
 **Speed / delivery (workflow):** builds arm64 only, caches Gradle/pub/Rust, and skips analyze + tests on pushes (tick
 `run_checks` when starting the workflow by hand to run them). Every push to a `fork/**` branch publishes the APK as a
 pre-release (tag `v<upstream version>-fork.<run>`, e.g. `v3.4.2-fork.7`) on the repo's Releases page. The same string is the app's version name and the version code is upstream's plus the run number, so each build installs as an update and Obtainium can compare versions, so it can be downloaded straight on the phone.
+
+## Feature: tailscale (reach the home server remotely, no other app)
+
+Branch: `fork/tailscale` (builds are released as `v3.4.2-tailscale.N`; the main line stays `v3.4.2-fork.N`).
+Library, security model and build: `mobile/fork_tailscale/README.md`.
+
+### What the user sees
+- Settings > Advanced > **Tailscale**: an on/off switch, status (connected, this phone's Tailscale IP, tailnet name),
+  **Sign in with Tailscale** (opens Tailscale's own sign-in page in the browser; Tailscale accounts have no passwords),
+  an alternative **auth key** field, a device name, sign out, "forget this device here" and a privacy summary.
+- Then use the server's Tailscale address in the normal login screen (`http://100.x.y.z:2283` or `http://homeserver:2283`).
+  Everything else (public sites, LAN) keeps the normal route. Works next to another VPN: no Android VPN slot is used.
+- Remembered across restarts (the node's identity), including background upload/sync.
+
+### How it works
+1. `mobile/fork_tailscale` (Go, `tailscale.com/tsnet`) is built by CI into `forktailscale.aar` and contains: a route rule, a
+   peer-only name resolver, an encrypted state store, and a loopback proxy with a random password.
+2. Kotlin `ForkTailscale` owns the node for the whole process (settings in SharedPreferences; keys encrypted by
+   `KeystoreSealer`, an Android Keystore AES-GCM key). `ForkTailscaleProxy` is the OkHttp `ProxySelector` / authenticators.
+3. OkHttp (API, uploads, WebSocket, images, video), Dart's `HttpClient` (socket.io) and the widgets' `java.net` calls send
+   tailnet hosts to the proxy. A tailnet host with no proxy available **fails** instead of using the normal network.
+4. While Tailscale is on, images and video use OkHttp instead of Cronet (Cronet cannot use the proxy), the same switch as mTLS.
+
+### Upstream hook points (re-apply after an upstream update)
+| File | Change |
+|---|---|
+| `android/.../core/HttpClientManager.kt` | `.proxySelector/.proxyAuthenticator/.addNetworkInterceptor` on the OkHttp builder; `usesOkHttpMedia` (was `isMtls`) in `createDataSourceFactory`; `forkRouteChanged()`; proxy credentials in the default `Authenticator` |
+| `android/.../images/RemoteImagesImpl.kt` | `ImageFetcherManager.build()` uses `HttpClientManager.usesOkHttpMedia` |
+| `android/.../widget/ImmichAPI.kt` | `url.openConnection()` -> `ForkTailscaleProxy.open(url)` (4 places) |
+| `android/.../ImmichApp.kt` | `ForkTailscale.init(this)` |
+| `android/.../MainActivity.kt` | `TailscaleChannel.setUp(...)` |
+| `android/app/build.gradle`, `proguard-rules.pro`, `mobile/.gitignore` | AAR dependency, keep rules, ignore `android/app/libs/` |
+| `lib/utils/bootstrap.dart` | `await installForkTailscale()` at the start of `initDomain` |
+| `lib/widgets/settings/advanced_settings.dart` | `const TailscaleTile()` |
+| `.github/workflows/fork-android-build.yml`, `fork-android-emulator.yml` | build the AAR first (composite action `.github/actions/fork-tailscale-aar`); non-main fork branches release as `-<branch>.N` |
+
+### Tests
+`mobile/fork_tailscale/internal/**` (Go: routing, peers, sealed store, proxy incl. CONNECT, WebSocket upgrade, auth, limits) and
+`test/fork/tailscale/tailscale_test.dart` (route rule on the same JSON cases, status parsing, fail-closed routing).
+

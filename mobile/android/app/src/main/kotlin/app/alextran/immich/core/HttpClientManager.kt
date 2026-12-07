@@ -12,6 +12,8 @@ import androidx.media3.datasource.cronet.CronetDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.alextran.immich.BuildConfig
 import app.alextran.immich.NativeBuffer
+import app.alextran.immich.fork.tailscale.ForkTailscale // FORK(tailscale)
+import app.alextran.immich.fork.tailscale.ForkTailscaleProxy // FORK(tailscale)
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Cookie
@@ -119,6 +121,8 @@ object HttpClientManager {
       System.setProperty("http.agent", USER_AGENT)
       Authenticator.setDefault(object : Authenticator() {
         override fun getPasswordAuthentication(): PasswordAuthentication? {
+          // FORK(tailscale): credentials for the embedded Tailscale node's local proxy (java.net stacks such as widgets)
+          if (requestorType == Authenticator.RequestorType.PROXY) return ForkTailscaleProxy.javaProxyCredentials(requestingHost, requestingPort)
           val url = requestingURL ?: return null
           if (url.userInfo.isNullOrEmpty()) return null
           val parts = url.userInfo.split(":", limit = 2)
@@ -218,6 +222,21 @@ object HttpClientManager {
     return client
   }
 
+  /**
+   * FORK(tailscale): media (images, video) must use OkHttp, not Cronet, whenever the connection goes through a proxy:
+   * Cronet cannot be pointed at the Tailscale node's local proxy. Same switch as for mTLS.
+   */
+  val usesOkHttpMedia: Boolean get() = isMtls || ForkTailscale.isEnabled
+
+  /** FORK(tailscale): the route to the server changed (Tailscale switched on or off): drop pooled connections. */
+  fun forkRouteChanged() {
+    synchronized(this) {
+      if (!initialized) return
+      client.connectionPool.evictAll()
+      clientChangedListeners.forEach { it() }
+    }
+  }
+
   fun getClientPointer(): Long {
     if (clientGlobalRef == 0L) {
       clientGlobalRef = NativeBuffer.createGlobalRef(client)
@@ -298,7 +317,7 @@ object HttpClientManager {
 
   @OptIn(UnstableApi::class)
   fun createDataSourceFactory(headers: Map<String, String>): DataSource.Factory {
-    return if (isMtls) {
+    return if (usesOkHttpMedia) { // FORK(tailscale): was isMtls
       OkHttpDataSource.Factory(client.newBuilder().cache(null).build())
     } else {
       ResolvingDataSource.Factory(
@@ -361,6 +380,10 @@ object HttpClientManager {
 
     return OkHttpClient.Builder()
       .cookieJar(cookieJar)
+      // FORK(tailscale): tailnet hosts go through the embedded node's local proxy; everything else is unchanged.
+      .proxySelector(ForkTailscaleProxy.selector)
+      .proxyAuthenticator(ForkTailscaleProxy.authenticator)
+      .addNetworkInterceptor(ForkTailscaleProxy.networkInterceptor)
       .addInterceptor {
         val request = it.request()
         val builder = request.newBuilder()

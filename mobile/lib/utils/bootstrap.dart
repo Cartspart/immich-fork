@@ -5,6 +5,7 @@ import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/services/log.service.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/fork/tailscale/logic/tailscale_routing.dart'; // FORK(tailscale)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/log.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
@@ -53,6 +54,7 @@ abstract final class Bootstrap {
     bool shouldBufferLogs = true,
     bool disableStoreWatching = false,
   }) async {
+    await installForkTailscale(); // FORK(tailscale): route tailnet hosts through the embedded node (dart:io clients)
     await NetworkRepository.init();
 
     final apiService = ApiService();

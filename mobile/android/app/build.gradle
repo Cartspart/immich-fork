@@ -86,6 +86,8 @@ flutter {
 }
 
 dependencies {
+  // FORK(tailscale): Go library built by CI from mobile/fork_tailscale (see .github/actions/fork-tailscale-aar)
+  implementation files('libs/forktailscale.aar')
   implementation libs.okhttp
   implementation libs.cronet.embedded
   implementation libs.media3.datasource.okhttp
