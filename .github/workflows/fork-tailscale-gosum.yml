@@ -39,7 +39,6 @@ jobs:
           go get golang.org/x/mobile/bind
           go mod tidy
           go mod verify
-          go list -m all | head -n 5
           echo "--- compile check of the tsnet glue (same build tags as the Android build)"
           go build -tags "ts_omit_logtail,ts_omit_netlog,ts_omit_clientupdate,ts_omit_ssh,ts_omit_taildrop,ts_omit_drive,ts_omit_webclient,ts_omit_tpm,ts_omit_kube,ts_omit_aws,ts_omit_systray,ts_omit_syspolicy,ts_omit_doctor,ts_omit_posture,ts_omit_relayserver" ./forkts
           echo "--- unit tests"
