@@ -5,6 +5,7 @@ import 'package:immich_mobile/domain/models/settings_key.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/utils/background_sync.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/fork/network_switch/logic/network_switch_logic.dart'; // FORK(network-switch)
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/models/auth/auxilary_endpoint.model.dart';
@@ -150,6 +151,9 @@ class AuthService {
 
     if (wifiName == savedWifiName) {
       endpoint = await _setLocalConnection();
+    } else if (await ForkNetworkSwitch.probeLocalAnywhere(hasLocalEndpoint: _authRepository.getLocalEndpoint() != null)) {
+      // FORK(network-switch): "detect home by reachability": the local address answering counts as being home
+      endpoint = await _setLocalConnection(probeTimeout: ForkNetworkSwitch.quickProbe);
     }
 
     endpoint ??= await _setRemoteConnection();
@@ -157,11 +161,11 @@ class AuthService {
     return endpoint;
   }
 
-  Future<String?> _setLocalConnection() async {
+  Future<String?> _setLocalConnection({Duration probeTimeout = const Duration(seconds: 5)}) async {
     try {
       final localEndpoint = _authRepository.getLocalEndpoint();
       if (localEndpoint != null) {
-        await _apiService.resolveAndSetEndpoint(localEndpoint);
+        await _apiService.resolveAndSetEndpoint(localEndpoint, probeTimeout: probeTimeout);
         _log.info("Using local endpoint");
         return localEndpoint;
       }
@@ -181,6 +185,9 @@ class AuthService {
       _log.severe("Cannot get external endpoint", error, stackTrace);
       return null;
     }
+
+    // FORK(network-switch): give the Tailscale node time to come up before its addresses are probed
+    await ForkNetworkSwitch.waitForTailscale(endpointList.map((e) => e.url));
 
     for (var i = 0; i < endpointList.length; i++) {
       try {

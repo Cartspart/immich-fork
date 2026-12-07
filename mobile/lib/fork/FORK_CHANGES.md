@@ -486,3 +486,26 @@ Library, security model and build: `mobile/fork_tailscale/README.md`.
 `mobile/fork_tailscale/internal/**` (Go: routing, peers, sealed store, proxy incl. CONNECT, WebSocket upgrade, auth, limits) and
 `test/fork/tailscale/tailscale_test.dart` (route rule on the same JSON cases, status parsing, fail-closed routing).
 
+
+## Feature: network-switch (local network <-> Tailscale / external, automatically)
+
+Builds on Immich's own "Automatic URL switching" (Settings > Networking) instead of adding a second system. Code: `lib/fork/network_switch/`.
+
+### What changes
+1. **Live switching**: `NetworkWatcher` listens to connectivity changes (3 s debounce, ignores background and logged-out) and re-runs
+   `setOpenApiServiceEndpoint()`; when the address changed it reconnects the websocket. Upstream only re-checked at start and resume.
+2. **Wait for Tailscale**: before probing external addresses, if Tailscale is on and one is a tailnet address, wait up to 20 s for the
+   node to be running (stops early if sign-in is needed). Non-Tailscale setups are not delayed.
+3. **Detect home by reachability** (off by default): the local address answering (1.5 s probe) counts as home on any network; no
+   location permission. Risk: another LAN with the same address would match. The saved Wi-Fi name check stays the default.
+4. Two switches in Settings > Networking (stored as `fork.network_switch.prefs`).
+
+### Upstream hook points
+| File | Change |
+|---|---|
+| `lib/services/auth.service.dart` | reachability branch in `setOpenApiServiceEndpoint`; `probeTimeout` on `_setLocalConnection`; `waitForTailscale` before the external loop |
+| `lib/services/api.service.dart` | optional `probeTimeout` through `resolveAndSetEndpoint` / `resolveEndpoint` / `_isEndpointAvailable` (default 5 s, unchanged) |
+| `lib/providers/app_life_cycle.provider.dart` | `appStateProvider` starts `networkWatcherProvider` |
+| `lib/widgets/settings/networking_settings/networking_settings.dart` | `NetworkSwitchSection` |
+
+Tests: `test/fork/network_switch/network_switch_test.dart`.

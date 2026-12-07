@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/fork/network_switch/widgets/network_switch_section.dart'; // FORK(network-switch)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/auth/auxilary_endpoint.model.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
@@ -137,6 +138,7 @@ class NetworkingSettings extends HookConsumerWidget {
           title: context.t.automatic_endpoint_switching_title,
           subtitle: context.t.automatic_endpoint_switching_subtitle,
         ),
+        NetworkSwitchSection(enabled: featureEnabled.value), // FORK(network-switch)
         const SizedBox(height: 8),
         SettingGroupTitle(title: context.t.local_network, icon: Icons.home_outlined),
         LocalNetworkPreference(enabled: featureEnabled.value),

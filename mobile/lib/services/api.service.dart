@@ -83,8 +83,8 @@ class ApiService {
     configPublicApi = ConfigPublicApi(_apiClient);
   }
 
-  Future<String> resolveAndSetEndpoint(String serverUrl) async {
-    final endpoint = await resolveEndpoint(serverUrl);
+  Future<String> resolveAndSetEndpoint(String serverUrl, {Duration probeTimeout = const Duration(seconds: 5)}) async {
+    final endpoint = await resolveEndpoint(serverUrl, probeTimeout: probeTimeout); // FORK(network-switch)
     setEndpoint(endpoint);
 
     // Save in local database for next startup
@@ -99,7 +99,7 @@ class ApiService {
   ///  host   - required
   ///  port   - optional (default: based on schema)
   ///  path   - optional
-  Future<String> resolveEndpoint(String serverUrl) async {
+  Future<String> resolveEndpoint(String serverUrl, {Duration probeTimeout = const Duration(seconds: 5)}) async {
     String url = normalizeServerUrl(serverUrl);
 
     // Check for /.well-known/immich
@@ -108,7 +108,7 @@ class ApiService {
       url = normalizeServerUrl(wellKnownEndpoint);
     }
 
-    if (!await _isEndpointAvailable(url)) {
+    if (!await _isEndpointAvailable(url, probeTimeout)) { // FORK(network-switch)
       throw ApiException(503, "Server is not reachable");
     }
 
@@ -116,14 +116,14 @@ class ApiService {
     return url;
   }
 
-  Future<bool> _isEndpointAvailable(String serverUrl) async {
+  Future<bool> _isEndpointAvailable(String serverUrl, [Duration probeTimeout = const Duration(seconds: 5)]) async {
     final endpoint = serverUrl.endsWith('/api') ? serverUrl : '$serverUrl/api';
 
     // Probe with a throwaway client so the shared client keeps pointing at the active endpoint
     final probeClient = ApiClient(basePath: endpoint)..client = NetworkRepository.client;
 
     try {
-      await ServerApi(probeClient).pingServer().timeout(const Duration(seconds: 5));
+      await ServerApi(probeClient).pingServer().timeout(probeTimeout);
     } on TimeoutException catch (_) {
       return false;
     } on SocketException catch (_) {
