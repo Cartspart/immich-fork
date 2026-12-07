@@ -193,10 +193,14 @@ class Driver:
         self.adb("shell", "input", "keyevent", "KEYCODE_BACK")
         time.sleep(wait)
 
+    def menu_is_open(self, nodes=None):
+        nodes = nodes or self.nodes()
+        return self.visible(r"^Group$", nodes) and self.visible(r"^Filter", nodes)
+
     def open_view_menu(self):
         if not self.tap(r"^View options$", wait=1.2):
             return False
-        return self.visible(r"^Sort by", self.nodes())
+        return self.menu_is_open()
 
     def first_date_label(self):
         for label in self.labels():
@@ -258,11 +262,11 @@ def scenario_view_menu(d):
     d.check("menu opens", d.open_view_menu())
     d.shot("menu_open")
     d.tap(r"^View options$", wait=1.2)
-    d.check("second press on the button closes it", not d.visible(r"^Sort by", d.nodes()))
+    d.check("second press on the button closes it", not d.menu_is_open())
     d.check("menu opens again", d.open_view_menu())
     d.adb("shell", "input", "tap", str(w // 2), str(int(h * 0.7)))
     time.sleep(1.5)
-    closed = not d.visible(r"^Sort by", d.nodes())
+    closed = not d.menu_is_open()
     d.check("a tap outside closes it", closed)
     if not d.visible(r"^View options$", d.nodes()):  # the tap may have opened a photo: get back to the timeline
         d.note("outside tap went through to the page below (photo opened); going back")
@@ -270,21 +274,16 @@ def scenario_view_menu(d):
     before = d.first_date_label()
     d.check("timeline shows dates", before is not None, str(before))
     d.check("menu opens a third time", d.open_view_menu())
-    d.tap(r"^Sort by", wait=1.2)
+    d.tap(r"^Sort$", wait=1.5)
     d.shot("sort_choices")
-    d.check("sort choices listed", d.visible(r"oldest first", d.nodes()))
-    d.tap(r"^Date taken \(oldest first\)", wait=2)
-    if d.visible(r"^Sort by", d.nodes()):
-        d.tap(r"^View options$", wait=1.2)
-    time.sleep(2)
+    d.check("sort sheet lists the options", d.visible(r"^Sort by$", d.nodes()) and d.visible(r"oldest first", d.nodes()))
+    d.tap(r"^Date taken \(oldest first\)", wait=2.5)
     d.shot("sorted_oldest")
     after = d.first_date_label()
     d.check("oldest-first changes the first date", after is not None and after != before, f"{before} -> {after}")
     if d.open_view_menu():  # put the default order back
-        d.tap(r"^Sort by", wait=1.2)
-        d.tap(r"^Date taken \(newest first\)", wait=2)
-        if d.visible(r"^Sort by", d.nodes()):
-            d.tap(r"^View options$", wait=1.2)
+        d.tap(r"^Sort$", wait=1.5)
+        d.tap(r"^Date taken \(newest first\)", wait=2.5)
     d.check("newest-first restores the first date", d.first_date_label() == before, str(d.first_date_label()))
 
 
