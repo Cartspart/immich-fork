@@ -1,4 +1,6 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/fork/network_switch/logic/network_watcher.dart';
 import 'package:immich_mobile/fork/network_switch/logic/network_switch_logic.dart';
 import 'package:immich_mobile/fork/network_switch/model/network_switch_prefs.dart';
 
@@ -31,5 +33,13 @@ void main() {
 
   test('local probe-anywhere is off by default', () async {
     expect(await ForkNetworkSwitch.probeLocalAnywhere(hasLocalEndpoint: true), isFalse);
+  });
+
+  test('connectivity signature ignores order and tells networks apart', () {
+    expect(
+      connectivitySignature([ConnectivityResult.wifi, ConnectivityResult.vpn]),
+      connectivitySignature([ConnectivityResult.vpn, ConnectivityResult.wifi]),
+    );
+    expect(connectivitySignature([ConnectivityResult.wifi]), isNot(connectivitySignature([ConnectivityResult.mobile])));
   });
 }

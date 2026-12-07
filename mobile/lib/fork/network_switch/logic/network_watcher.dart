@@ -14,6 +14,9 @@ import 'package:immich_mobile/providers/websocket.provider.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
 import 'package:logging/logging.dart';
 
+/// A stable text form of a connectivity state, used to tell real changes from repeated reports.
+String connectivitySignature(List<ConnectivityResult> results) => (results.map((r) => r.name).toList()..sort()).join(',');
+
 /// The saved [NetworkSwitchPrefs], kept in step with [ForkNetworkSwitch] (which the upstream auth service reads).
 class NetworkSwitchPrefsNotifier extends Notifier<NetworkSwitchPrefs> {
   NetworkSwitchPrefsStore get _store => NetworkSwitchPrefsStore(ref.read(driftProvider));
@@ -55,19 +58,23 @@ class NetworkWatcher {
   NetworkWatcher(this._ref) {
     _ref.read(networkSwitchPrefsProvider); // loads the saved prefs
     _subscription = Connectivity().onConnectivityChanged.listen(_onChange, onError: (_) {});
+    // The stream only reports changes, so the starting state has to be read separately. Without it the first real
+    // change (e.g. home Wi-Fi -> mobile data) would be mistaken for the starting state and ignored.
+    unawaited(
+      Connectivity()
+          .checkConnectivity()
+          .then((results) => _lastSignature ??= connectivitySignature(results))
+          .catchError((_) => ''),
+    );
     _ref.onDispose(dispose);
   }
 
   void _onChange(List<ConnectivityResult> results) {
-    final signature = (results.map((r) => r.name).toList()..sort()).join(',');
+    final signature = connectivitySignature(results);
     if (signature == _lastSignature) {
       return;
     }
-    final first = _lastSignature == null;
     _lastSignature = signature;
-    if (first) {
-      return; // the initial state is not a change
-    }
     _timer?.cancel();
     _timer = Timer(debounce, () => unawaited(_check()));
   }
