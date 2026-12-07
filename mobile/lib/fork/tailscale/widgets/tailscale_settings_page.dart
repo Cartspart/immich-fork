@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:immich_mobile/fork/diagnostics/redact.dart';
 import 'package:immich_mobile/fork/tailscale/model/tailscale_models.dart';
 import 'package:immich_mobile/fork/tailscale/providers/tailscale_controller.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -71,13 +70,8 @@ class _TailscaleSettingsPageState extends ConsumerState<TailscaleSettingsPage> {
     }
   }
 
-  Future<void> _copyLog() async {
-    final raw = await ref.read(tailscaleControllerProvider.notifier).verboseLog();
-    // Same scrubbing as the app's diagnostic log: addresses, device names and ids are removed.
-    final text = raw.isEmpty
-        ? 'No log yet. Turn on "Keep a network log", reconnect, and try again.'
-        : raw.split('\n').map((l) => scrubMessage(l, maxLength: 240)).join('\n');
-    await Clipboard.setData(ClipboardData(text: text));
+  Future<void> _copyLog(String log) async {
+    await Clipboard.setData(ClipboardData(text: log.isEmpty ? 'No log yet.' : log));
     _snack('Copied (addresses and names removed).');
   }
 
@@ -141,13 +135,13 @@ class _TailscaleSettingsPageState extends ConsumerState<TailscaleSettingsPage> {
                 trailing: IconButton(icon: const Icon(Icons.close), onPressed: notifier.clearMessage),
               ),
             const Divider(),
-            ListTile(
-              title: const Text('Server address'),
-              subtitle: const Text(
+            const ListTile(
+              title: Text('Server address'),
+              subtitle: Text(
                 'In the login screen, use your server\'s Tailscale address, for example http://100.101.102.103:2283 or '
                 'http://homeserver:2283 (its MagicDNS name). Other addresses keep using the normal network.',
               ),
-              leading: const Icon(Icons.dns_outlined),
+              leading: Icon(Icons.dns_outlined),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -206,11 +200,25 @@ class _TailscaleSettingsPageState extends ConsumerState<TailscaleSettingsPage> {
               onChanged: (v) => unawaited(notifier.setVerbose(v)),
             ),
             if (status.verbose)
-              ListTile(
-                leading: const Icon(Icons.copy_rounded),
-                title: const Text('Copy network log'),
-                subtitle: const Text('Addresses and device names are removed first.'),
-                onTap: () => unawaited(_copyLog()),
+              ExpansionTile(
+                leading: const Icon(Icons.article_outlined),
+                title: const Text('Show network log'),
+                subtitle: const Text('Addresses and device names are removed.'),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                children: [
+                  SelectableText(
+                    view.log.isEmpty ? 'No log yet.' : view.log,
+                    style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => unawaited(_copyLog(view.log)),
+                      icon: const Icon(Icons.copy_rounded),
+                      label: const Text('Copy'),
+                    ),
+                  ),
+                ],
               ),
           ],
         ],

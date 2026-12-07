@@ -6,7 +6,7 @@ saves screenshots, screen texts, logcat and a summary into the output folder, wh
 needs a special test build: any APK works. The app's own diagnostic lines are read from logcat (`FORKDIAG`, printed
 when the APK is built with --dart-define=FORK_DIAG_STDOUT=true).
 
-Usage: drive.py <scenario: smoke|view-menu|sorter|all-ui|sorter-stress> <server-url> <out-dir> [--swipes N] [--photos N]
+Usage: drive.py <scenario: smoke|view-menu|sorter|all-ui|tailscale|sorter-stress> <server-url> <out-dir> [--swipes N] [--photos N]
 """
 import argparse
 import os
@@ -287,6 +287,65 @@ def scenario_view_menu(d):
     d.check("newest-first restores the first date", d.first_date_label() == before, str(d.first_date_label()))
 
 
+def open_tailscale_page(d):
+    """Photos tab -> profile picture -> Settings -> Advanced -> Tailscale. Returns True when the Tailscale page is open."""
+    d.tap(r"^Logged in as", wait=2)
+    d.shot("profile_menu")
+    if not d.tap(r"^Settings", wait=2.5):
+        return False
+    d.shot("settings")
+    if not d.tap(r"^Advanced", wait=2.5):
+        return False
+    w, h = d.screen_size()
+    for _ in range(8):  # the tile is at the bottom of the Advanced list
+        if d.visible(r"^Tailscale", d.nodes()):
+            break
+        d.adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.75)), str(w // 2), str(int(h * 0.25)), "300")
+        time.sleep(0.6)
+    d.shot("advanced")
+    if not d.tap(r"^Tailscale", wait=2.5):
+        return False
+    return d.visible(r"Connect through Tailscale", d.nodes())
+
+
+def scenario_tailscale(d):
+    """The embedded Tailscale node: starts inside the app on Android and reaches Tailscale's servers.
+
+    No Tailscale account is needed: a fresh device that is not signed in must end up offering the sign-in link, which only
+    happens when the Go library loaded, its encrypted state store and DNS/network discovery work, and the control server
+    answered. (Reaching a real tailnet needs an auth key: see the README.)"""
+    if not d.check("Tailscale page opens", open_tailscale_page(d)):
+        return
+    d.shot("tailscale_off")
+    # The in-memory log makes a failure explainable from the screenshots and the step notes.
+    d.tap(r"^Keep a network log", wait=1.5)
+    d.tap(r"^Connect through Tailscale", wait=2)
+    ok = False
+    deadline = time.time() + 120
+    last = None
+    while time.time() < deadline:
+        nodes = d.nodes()
+        texts = [l for l in d.labels(nodes) if re.search(r"Connect|Sign|Getting|Problem|Waiting|not available|Off", l)]
+        if texts != last:
+            d.note(f"[tailscale] {texts[:6]}")
+            last = texts
+        if d.visible(r"^Sign in with Tailscale$", nodes):
+            ok = True
+            break
+        if d.visible(r"^Problem$", nodes) or d.visible(r"Not available in this build", nodes):
+            break
+        time.sleep(3)
+    d.shot("tailscale_after_enable")
+    d.check("node starts and offers the sign-in link", ok)
+    # Show the scrubbed network log in the notes, whatever the outcome.
+    if d.tap(r"^Show network log", wait=1.5):
+        d.shot("tailscale_log")
+        for line in d.labels()[:40]:
+            if len(line) > 30:
+                d.note("[tailscale log] " + line[:200])
+    d.check("app still alive", d.alive())
+
+
 def scenario_sorter(d, photos):
     """The album sorter: counts, 'Only unsorted photos', quick swipes, filing without losing photos, undo."""
     unsorted = photos - 25 if photos >= 25 else photos  # what seed_server.sh leaves out of every album
@@ -348,7 +407,7 @@ def scenario_sorter(d, photos):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("scenario", choices=["smoke", "view-menu", "sorter", "all-ui", "sorter-stress"])
+    ap.add_argument("scenario", choices=["smoke", "view-menu", "sorter", "all-ui", "tailscale", "sorter-stress"])
     ap.add_argument("server_url")
     ap.add_argument("out")
     ap.add_argument("--swipes", type=int, default=150)
@@ -374,6 +433,8 @@ def main():
                 if d.visible(r"^View options$", d.nodes()):
                     break
                 d.back()
+        if args.scenario == "tailscale":
+            scenario_tailscale(d)
         if args.scenario in ("sorter", "all-ui"):
             scenario_sorter(d, args.photos)
         elif args.scenario == "view-menu":

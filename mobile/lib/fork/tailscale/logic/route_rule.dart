@@ -5,8 +5,8 @@ import 'dart:io';
 ///
 /// Only names and addresses that can exist on a tailnet qualify: a Tailscale IP, a ".ts.net" name, or a single-label
 /// MagicDNS short name. Public websites, LAN addresses and localhost keep the normal route.
-bool forkTailnetHost(String host) {
-  host = _normalize(host);
+bool forkTailnetHost(String rawHost) {
+  final host = _normalize(rawHost);
   if (host.isEmpty) {
     return false;
   }
@@ -25,11 +25,19 @@ bool forkTailnetHost(String host) {
 
 String _normalize(String host) {
   var h = host.trim().toLowerCase();
-  if (h.startsWith('[')) h = h.substring(1);
-  if (h.endsWith(']')) h = h.substring(0, h.length - 1);
+  if (h.startsWith('[')) {
+    h = h.substring(1);
+  }
+  if (h.endsWith(']')) {
+    h = h.substring(0, h.length - 1);
+  }
   final zone = h.indexOf('%');
-  if (zone >= 0) h = h.substring(0, zone);
-  if (h.endsWith('.')) h = h.substring(0, h.length - 1);
+  if (zone >= 0) {
+    h = h.substring(0, zone);
+  }
+  if (h.endsWith('.')) {
+    h = h.substring(0, h.length - 1);
+  }
   return h;
 }
 

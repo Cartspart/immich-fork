@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/fork/diagnostics/redact.dart';
 import 'package:immich_mobile/fork/tailscale/data/tailscale_channel.dart';
 import 'package:immich_mobile/fork/tailscale/logic/tailscale_routing.dart';
 import 'package:immich_mobile/fork/tailscale/model/tailscale_models.dart';
@@ -16,13 +17,18 @@ class TailscaleViewState {
   /// Result of the last action that failed, in words the user can act on. Never contains addresses or keys.
   final String? message;
 
-  const TailscaleViewState({this.status = const TailscaleStatus(), this.busy = false, this.message});
+  /// The in-memory network log (only filled while "Keep a network log" is on), as the page shows it: scrubbed.
+  final String log;
 
-  TailscaleViewState copyWith({TailscaleStatus? status, bool? busy, String? Function()? message}) => TailscaleViewState(
-    status: status ?? this.status,
-    busy: busy ?? this.busy,
-    message: message != null ? message() : this.message,
-  );
+  const TailscaleViewState({this.status = const TailscaleStatus(), this.busy = false, this.message, this.log = ''});
+
+  TailscaleViewState copyWith({TailscaleStatus? status, bool? busy, String? Function()? message, String? log}) =>
+      TailscaleViewState(
+        status: status ?? this.status,
+        busy: busy ?? this.busy,
+        message: message != null ? message() : this.message,
+        log: log ?? this.log,
+      );
 }
 
 /// Polls the native status while the settings page is open (autoDispose: nothing runs when it is closed) and runs the
@@ -45,9 +51,19 @@ class TailscaleController extends AutoDisposeNotifier<TailscaleViewState> {
   Future<void> refresh() async {
     final status = await TailscaleChannel.status();
     await ForkTailscaleRouting.refresh(); // keep Dart's own HttpClient routing in step
+    final log = status.verbose ? scrubLog(await verboseLog()) : '';
     if (ref.exists(tailscaleControllerProvider)) {
-      state = state.copyWith(status: status);
+      state = state.copyWith(status: status, log: log);
     }
+  }
+
+  /// Same scrubbing as the app's diagnostic log: addresses, device names and ids are removed. Newest lines last.
+  static String scrubLog(String raw, {int lines = 80}) {
+    if (raw.isEmpty) {
+      return '';
+    }
+    final all = raw.split('\n');
+    return all.skip(all.length > lines ? all.length - lines : 0).map((l) => scrubMessage(l, maxLength: 240)).join('\n');
   }
 
   Future<T?> _run<T>(Future<T> Function() action, {bool busy = false}) async {
