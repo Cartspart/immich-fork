@@ -1,0 +1,2 @@
+2026-12-08T00:58:38.448130Z|app|start abruptEnd=false os=android cpus=2
+2026-12-08T00:58:38.449772Z|app|mem rss=238MB max=238MB imageCache=0MB items=0 live=0
