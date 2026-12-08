@@ -23,6 +23,13 @@ bool forkTailnetHost(String rawHost) {
   return !host.contains('.') && host != 'localhost';
 }
 
+/// Like [forkTailnetHost] but only for addresses that cannot belong to anything else: a Tailscale IP or a `.ts.net`
+/// name. A short name such as "homeserver" could just as well be a device on the home network, so it is left out.
+bool forkTailnetHostCertain(String rawHost) {
+  final host = _normalize(rawHost);
+  return forkTailnetHost(host) && (host.contains('.') || host.contains(':'));
+}
+
 String _normalize(String host) {
   var h = host.trim().toLowerCase();
   if (h.startsWith('[')) {

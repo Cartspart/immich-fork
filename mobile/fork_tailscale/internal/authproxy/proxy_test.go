@@ -252,3 +252,55 @@ func TestOnlyListensOnLoopbackAndNeedsAStrongPassword(t *testing.T) {
 		t.Fatal("a weak password must be refused")
 	}
 }
+
+func TestPortDenied(t *testing.T) {
+	for _, p := range []string{"22", "3389", "5432", "6379", "445", "0", "65536", "", "abc", "-1", "123456"} {
+		if !PortDenied(p) {
+			t.Errorf("port %q should be denied", p)
+		}
+	}
+	for _, p := range []string{"80", "443", "2283", "8080", "8443", "65535", "1"} {
+		if PortDenied(p) {
+			t.Errorf("port %q should be allowed", p)
+		}
+	}
+}
+
+func TestRefusesSensitivePortsOnTailnetHosts(t *testing.T) {
+	h := newHarness(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "x") }))
+
+	// plain HTTP to a denied port
+	resp, err := h.client(user + ":" + pass + "@").Get("http://homeserver:22/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("http: status %d, want 403", resp.StatusCode)
+	}
+
+	// a CONNECT tunnel to a denied port
+	r, c := rawRequest(t, h.proxy.Addr(),
+		"CONNECT homeserver:5432 HTTP/1.1\r\nHost: homeserver:5432\r\nProxy-Authorization: "+basic(user, pass)+"\r\n\r\n")
+	defer c.Close()
+	line, _ := r.ReadString('\n')
+	if !strings.Contains(line, "403") {
+		t.Fatalf("connect: got %q, want 403", line)
+	}
+
+	select {
+	case d := <-h.dialed:
+		t.Fatalf("dialed %s", d)
+	default:
+	}
+
+	// the normal Immich port still works
+	resp, err = h.client(user + ":" + pass + "@").Get("http://homeserver:2283/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("immich port: status %d, want 200", resp.StatusCode)
+	}
+}

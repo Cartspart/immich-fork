@@ -51,19 +51,34 @@ class TailscaleController extends AutoDisposeNotifier<TailscaleViewState> {
   Future<void> refresh() async {
     final status = await TailscaleChannel.status();
     await ForkTailscaleRouting.refresh(); // keep Dart's own HttpClient routing in step
-    final log = status.verbose ? scrubLog(await verboseLog()) : '';
+    final log = status.verbose ? scrubLog(await verboseLog(), names: [status.hostname, status.tailnet ?? '']) : '';
     if (ref.exists(tailscaleControllerProvider)) {
       state = state.copyWith(status: status, log: log);
     }
   }
 
   /// Same scrubbing as the app's diagnostic log: addresses, device names and ids are removed. Newest lines last.
-  static String scrubLog(String raw, {int lines = 80}) {
+  ///
+  /// [names] are this device's own name and the tailnet's name: they are removed too, because a short device name
+  /// ("pixel") is not recognisable as a name by pattern.
+  static String scrubLog(String raw, {int lines = 80, List<String> names = const []}) {
     if (raw.isEmpty) {
       return '';
     }
+    final known = names.map((n) => n.trim()).where((n) => n.length >= 3).toList();
+    String hideNames(String line) {
+      var out = line;
+      for (final name in known) {
+        out = out.replaceAll(RegExp(RegExp.escape(name), caseSensitive: false), '<name>');
+      }
+      return out;
+    }
+
     final all = raw.split('\n');
-    return all.skip(all.length > lines ? all.length - lines : 0).map((l) => scrubMessage(l, maxLength: 240)).join('\n');
+    return all
+        .skip(all.length > lines ? all.length - lines : 0)
+        .map((l) => scrubMessage(hideNames(l), maxLength: 240))
+        .join('\n');
   }
 
   Future<T?> _run<T>(Future<T> Function() action, {bool busy = false}) async {

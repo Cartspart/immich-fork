@@ -308,6 +308,31 @@ def open_tailscale_page(d):
     return d.visible(r"Connect through Tailscale", d.nodes())
 
 
+def check_tailscale_state_on_disk(d):
+    """The node's secret keys may only ever be stored encrypted.
+
+    Reads the app's private folder through `adb root` (the google_apis emulator image allows it) and looks for the markers
+    Tailscale writes next to a key. Anything found in clear text fails the run. Only file names and sizes are noted, never
+    contents. Skipped, not failed, when the folder cannot be read."""
+    d.adb("root")
+    time.sleep(2)
+    base = f"/data/data/{PKG}/no_backup/fork_tailscale"
+    listing = d.adb("shell", "find", base, "-type", "f", "-exec", "ls", "-l", "{}", "+")
+    files = [l.split()[-1] for l in listing.splitlines() if l.strip().startswith("-")]
+    if not files:
+        d.note("[disk] the state folder could not be read (no root on this image?): check skipped")
+        return
+    d.note(f"[disk] {len(files)} file(s) in the state folder: " + ", ".join(f.replace(base + "/", "") for f in files[:12]))
+    # Only the PRIVATE forms: the public keys of other devices ("nodekey:...", "discokey:...") are not secret.
+    markers = "privkey:|PrivateNodeKey|OldPrivateNodeKey|PrivateMachineKey"
+    clear = []
+    for f in files:
+        hits = d.adb("shell", "grep", "-a", "-c", "-E", markers, f).strip()
+        if hits.isdigit() and int(hits) > 0:
+            clear.append(f.replace(base + "/", ""))
+    d.check("no key material is stored in clear text", not clear, ", ".join(clear))
+
+
 def scenario_tailscale(d):
     """The embedded Tailscale node: starts inside the app on Android and reaches Tailscale's servers.
 
@@ -343,6 +368,7 @@ def scenario_tailscale(d):
         for line in d.labels()[:40]:
             if len(line) > 30:
                 d.note("[tailscale log] " + line[:200])
+    check_tailscale_state_on_disk(d)
     d.check("app still alive", d.alive())
 
 

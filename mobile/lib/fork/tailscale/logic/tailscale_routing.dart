@@ -15,12 +15,19 @@ class ForkTailscaleRouting {
   static DateTime _fetched = DateTime.fromMillisecondsSinceEpoch(0);
   static bool _refreshing = false;
 
+  /// The native side could not be asked (for example an isolate without the platform channel). Whether Tailscale is on is
+  /// then unknown, so addresses that can only be on a tailnet fail instead of being tried on the normal network.
+  static bool _unknown = false;
+
   /// Fail closed: a tailnet host with no proxy available is sent to a port nothing listens on, so it fails, instead of
   /// going out over the normal network (where a short name would be looked up on the phone's DNS).
   static const String unreachable = 'PROXY 127.0.0.1:9';
 
   /// The proxy directive for [url], or null to leave the request on the normal route.
   static String? proxyFor(Uri url) {
+    if (_unknown) {
+      return forkTailnetHostCertain(url.host) ? unreachable : null;
+    }
     if (!_enabled || !forkTailnetHost(url.host)) {
       return null;
     }
@@ -38,6 +45,7 @@ class ForkTailscaleRouting {
     _refreshing = true;
     try {
       final reply = await TailscaleChannel.proxy();
+      _unknown = reply == null;
       _enabled = reply?.enabled ?? false;
       _proxy = reply?.proxy;
       _fetched = DateTime.now();
@@ -47,9 +55,10 @@ class ForkTailscaleRouting {
   }
 
   /// Test seam.
-  static void debugSet({required bool enabled, TailscaleProxy? proxy}) {
+  static void debugSet({required bool enabled, TailscaleProxy? proxy, bool unknown = false}) {
     _enabled = enabled;
     _proxy = proxy;
+    _unknown = unknown;
     _fetched = DateTime.now();
   }
 }

@@ -96,8 +96,16 @@ func (n *Node) Start(hostname, authKey string, verbose bool) (err error) {
 	defer recoverToError(&err)
 	n.mu.Lock()
 	if n.cancel != nil {
-		n.mu.Unlock()
-		return nil // already running; the auth key is ignored
+		select {
+		case <-n.done:
+			// The previous run has ended by itself (it failed): clear it so this call starts afresh instead of being
+			// ignored until the user switches Tailscale off and on again.
+			n.cancel()
+			n.cancel, n.done = nil, nil
+		default:
+			n.mu.Unlock()
+			return nil // already running; the auth key is ignored
+		}
 	}
 	if n.sealer == nil {
 		n.mu.Unlock()

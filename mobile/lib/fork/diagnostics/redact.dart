@@ -9,6 +9,9 @@ final _url = RegExp(r'[a-zA-Z][a-zA-Z0-9+.\-]*://\S+');
 final _email = RegExp(r'[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+');
 final _uuid = RegExp(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}');
 final _ip = RegExp(r'\b(?:\d{1,3}\.){3}\d{1,3}\b');
+// Tailscale device names ("box.tail1234.ts.net") and Tailscale's IPv6 addresses (fd7a:115c:a1e0:...).
+final _tailnetName = RegExp(r'\b[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.ts\.net\b', caseSensitive: false);
+final _tailnetIp6 = RegExp(r'\bfd7a:[0-9a-f:]+', caseSensitive: false);
 // Absolute file paths ("/storage/emulated/0/DCIM/x.jpg"). The lookbehind keeps "package:a/b.dart" intact.
 final _path = RegExp(r'(?<![\w/:.])/(?:[^\s/:\x27"]+/)+[^\s:\x27"]*');
 // Long opaque strings: tokens, hashes, base64 checksums.
@@ -19,6 +22,8 @@ String scrubMessage(String input, {int maxLength = 200}) {
   var s = input
       .replaceAll(_url, '<url>')
       .replaceAll(_email, '<email>')
+      .replaceAll(_tailnetName, '<tailnet-name>')
+      .replaceAll(_tailnetIp6, '<ip>')
       .replaceAll(_uuid, '<id>')
       .replaceAll(_ip, '<ip>')
       .replaceAll(_path, '<path>')
@@ -43,6 +48,7 @@ String scrubStack(StackTrace? stack, {int maxLines = 25}) {
         (l) => l
             .replaceAll(RegExp(r'file://\S+'), '<file>')
             .replaceAll(_email, '<email>')
+            .replaceAll(_tailnetName, '<tailnet-name>')
             .replaceAll(_uuid, '<id>')
             .replaceAll(_ip, '<ip>'),
       )

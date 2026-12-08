@@ -5,6 +5,7 @@
 //   - listens on the IPv4 loopback address only, on a random port,
 //   - requires a random 256-bit password (Proxy-Authorization), compared in constant time,
 //   - only forwards to hosts the routing rule accepts (tailnet names and addresses), and re-checks at dial time,
+//   - refuses ports used for remote administration and databases (the app only ever speaks HTTP to Immich),
 //   - hands out no information in its error replies,
 //   - and limits concurrent connections.
 //
@@ -37,6 +38,9 @@ type Config struct {
 	Allow func(host string) bool
 	// Dial opens a connection to host:port over the tailnet. host may be a name; resolving it is Dial's job.
 	Dial func(ctx context.Context, host, port string) (net.Conn, error)
+	// AllowPort says whether a destination port may be used. Default: everything except PortDenied. It is checked
+	// together with Allow, so a request can only reach a tailnet host on a port the app has a reason to use.
+	AllowPort func(port string) bool
 	// MaxConns caps simultaneous requests and tunnels. Default 256.
 	MaxConns int
 	// DialTimeout caps how long opening one connection may take. Default 30 seconds.
@@ -62,6 +66,9 @@ func Start(cfg Config) (*Server, error) {
 	if cfg.Allow == nil || cfg.Dial == nil {
 		return nil, errors.New("authproxy: Allow and Dial are required")
 	}
+	if cfg.AllowPort == nil {
+		cfg.AllowPort = func(port string) bool { return !PortDenied(port) }
+	}
 	if cfg.MaxConns <= 0 {
 		cfg.MaxConns = 256
 	}
@@ -82,7 +89,7 @@ func Start(cfg Config) (*Server, error) {
 		// The only way out is Dial, and Dial only reaches the tailnet.
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
-			if err != nil || !cfg.Allow(host) {
+			if err != nil || !cfg.Allow(host) || !cfg.AllowPort(port) {
 				return nil, errors.New("destination not allowed")
 			}
 			return cfg.Dial(ctx, host, port)
@@ -151,7 +158,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	host, port, err := net.SplitHostPort(r.Host)
-	if err != nil || !s.cfg.Allow(host) {
+	if err != nil || !s.cfg.Allow(host) || !s.cfg.AllowPort(port) {
 		deny(w, http.StatusForbidden)
 		return
 	}
@@ -215,7 +222,11 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 		deny(w, http.StatusBadRequest)
 		return
 	}
-	if !s.cfg.Allow(r.URL.Hostname()) {
+	port := r.URL.Port()
+	if port == "" {
+		port = "80"
+	}
+	if !s.cfg.Allow(r.URL.Hostname()) || !s.cfg.AllowPort(port) {
 		deny(w, http.StatusForbidden)
 		return
 	}
@@ -232,4 +243,33 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	rp.ServeHTTP(w, r)
+}
+
+// deniedPorts are services the app has no business talking to on your other devices: remote shells and desktops, file
+// sharing, mail, databases and container APIs. Immich's own database and cache ports are in the list on purpose: the
+// app only ever uses Immich's web port, so a redirect or a bug can never turn this proxy into a way to poke at them.
+var deniedPorts = map[string]bool{
+	"22": true, "23": true, "25": true, "110": true, "135": true, "137": true, "138": true, "139": true,
+	"143": true, "445": true, "465": true, "587": true, "993": true, "995": true, "1433": true, "2049": true,
+	"2375": true, "2376": true, "3306": true, "3389": true, "5432": true, "5900": true, "5901": true,
+	"5985": true, "5986": true, "6379": true, "9200": true, "11211": true, "27017": true,
+}
+
+// PortDenied reports whether port (a decimal string) is one the proxy never connects to. A port that is not a number
+// in 1-65535 is denied too.
+func PortDenied(port string) bool {
+	if deniedPorts[port] {
+		return true
+	}
+	n := 0
+	if port == "" || len(port) > 5 {
+		return true
+	}
+	for _, c := range port {
+		if c < '0' || c > '9' {
+			return true
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n < 1 || n > 65535
 }

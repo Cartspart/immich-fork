@@ -28,6 +28,11 @@ runs:
         export GOFLAGS=-mod=readonly
         go mod verify
 
+        # The security-relevant parts (route rule, name resolution, sealed storage, authenticated proxy) are plain Go with
+        # their own tests. They run on every build, so a change that breaks them stops the release.
+        go vet ./internal/...
+        go test -race -count=1 ./internal/...
+
         # gomobile at exactly the version go.mod pins (tools.go).
         gomobile_version="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
         go install "golang.org/x/mobile/cmd/gomobile@${gomobile_version}"

@@ -1,0 +1,48 @@
+# Placeholders the leak guard accepts. One exact value per line, lower-case.
+# EVERY entry here must be made-up example data (documentation addresses, test fixtures, the Android emulator's own
+# addresses, bot e-mail addresses). Never add a real address, name or key of yours: the whole point is that those fail.
+1.2.3.4
+10.0.2.2
+100.101.102.103
+100.127.255.254
+100.128.0.1
+100.63.255.255
+100.64.0.0
+100.64.0.1
+100.64.0.2
+100.64.0.5
+100.64.0.6
+100.64.0.7
+100.64.0.77
+100.64.0.8
+100.64.0.9
+100.64.1.2
+192.168.1.10
+192.168.1.11
+192.168.1.20
+192.168.1.5
+203.0.113.9
+8.8.8.8
+a.x.ts.net
+a@b.com
+b.ts.net
+b.x.ts.net
+bob@mail.com
+box.tail1234.ts.net
+box.ts.net
+emulator-bot@users.noreply.github.com
+fd7a:115c:a1e0::1
+fd7a:115c:a1e0::5
+fd7a:115c:a1e0:ab12:4843:cd96:6200:1
+fork-bot@users.noreply.github.com
+homeserver.tail1234.ts.net
+laptop.tail1234.ts.net
+nas-1.tail1234.ts.net
+nas.tail1234.ts.net
+odd.x.ts.net
+photos.example.ts.net
+secret@127.0.0.1
+unknown.tail1234.ts.net
+noreply@anthropic.com
+# The Android emulator's own virtual network (10.0.2.x: host alias, gateway, DNS, the emulated device).
+10.0.2.*

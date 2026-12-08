@@ -29,11 +29,48 @@ class NetworkSwitchSection extends ConsumerWidget {
           onChanged: enabled ? (v) => notifier.save(prefs.copyWith(detectByReachability: v)) : null,
           title: const Text('Detect home by reachability'),
           subtitle: const Text(
-            'Use the local address whenever the server answers there, instead of matching the Wi-Fi name.',
+            'Use the local address whenever something answers there, instead of matching the Wi-Fi name. Less safe: '
+            'read the warning before using it.',
           ),
         ),
+        if (prefs.detectByReachability) const _ReachabilityWarning(),
         const _HelpCard(),
       ],
+    );
+  }
+}
+
+class _ReachabilityWarning extends StatelessWidget {
+  const _ReachabilityWarning();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: colors.errorContainer, borderRadius: BorderRadius.circular(12)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.warning_amber_rounded, color: colors.onErrorContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Any device on any network you join that answers at your local address is treated as your server, and '
+                'the app then sends it your login token. A look-alike on a hotel, café or work network could do this '
+                'on purpose. If your local address starts with http://, people on the same Wi-Fi can also read what '
+                'is sent.\n\n'
+                'Safer: leave Local network empty and use your Tailscale address at home too. Tailscale finds a direct '
+                'path on your home network, so it stays fast and the other side is verified.',
+                style: theme.textTheme.bodySmall?.copyWith(color: colors.onErrorContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -90,13 +127,21 @@ class _HelpCard extends StatelessWidget {
             'By default the app knows you are home when you are on the Wi-Fi name saved below (this needs the '
             'location permission, because Android hides Wi-Fi names without it). With this on, the app instead tries '
             'the local address on any network and treats you as home if the server answers there. No Wi-Fi name or '
-            'permission is needed. Leave it off if another network you use could have the same local address as '
-            'your home network, because that network would also look like home.',
+            'permission is needed. The catch: anything that answers at that address counts as your server and receives '
+            'your login token, and the app cannot tell a look-alike apart. Only use it if you stay on networks you '
+            'trust, or see the safer setup below.',
           ),
           item(
             'Local network',
             'The Wi-Fi name of your home network and the server\'s address on it, for example '
-            'http://192.168.1.10:2283. Used when you are home.',
+            'http://192.168.1.10:2283. Used when you are home. An address starting with http:// is not encrypted, so '
+            'other people on the same Wi-Fi could read it.',
+          ),
+          item(
+            'Safest setup',
+            'Leave Local network empty and put your Tailscale address in External network. At home the app still '
+            'uses Tailscale, which connects directly over your home network (fast), is encrypted, and always reaches '
+            'your own server. Nothing can pretend to be it, and no location permission is needed.',
           ),
           item(
             'External network',

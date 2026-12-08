@@ -517,3 +517,30 @@ Builds on Immich's own "Automatic URL switching" (Settings > Networking) instead
 | `lib/fork/tailscale/widgets/tailscale_settings_page.dart` | `TailscaleServerCard` while connected |
 
 Tests: `test/fork/network_switch/network_switch_test.dart`, `endpoint_kind_test.dart`.
+
+
+## Security hardening (audit follow-ups)
+
+Everything in this section is about keeping the fork safe. Details of each item:
+
+| Item | What changed | Where |
+|---|---|---|
+| Node restarts after an error | `Node.Start` treats a run that has already ended as stopped, so "Sign in" works again without switching Tailscale off and on | `mobile/fork_tailscale/forkts/node.go` |
+| Proxy refuses sensitive ports | The local proxy never connects to remote-admin, file-sharing, mail, database and container-API ports (22, 3389, 445, 5432, 6379, ...) on tailnet devices; Immich's web port is unaffected | `internal/authproxy/proxy.go` (`PortDenied`, tests in `proxy_test.go`) |
+| Fail closed when the platform side is missing | If `dart:io` routing cannot ask the native side whether Tailscale is on, addresses that can only be a tailnet (Tailscale IP, `.ts.net`) are refused instead of tried on the normal network | `lib/fork/tailscale/logic/tailscale_routing.dart`, `route_rule.dart` |
+| Log scrubbing | Tailnet names, Tailscale IPv6 addresses and this device's / tailnet's own names are removed from copied and shared logs | `lib/fork/diagnostics/redact.dart`, `tailscale_controller.dart` |
+| Reachability warning | "Detect home by reachability" shows an accurate warning (anything answering at the local address receives the login token); help text recommends the safest setup: empty Local network + Tailscale address in External network | `lib/fork/network_switch/widgets/network_switch_section.dart` |
+| Least-privilege CI | Builds run with a read-only token; a separate `release` job (no third-party code) is the only one that can write. The emulator action is pinned to a commit; only its `test` job can write | `.github/workflows/fork-android-build.yml`, `fork-android-emulator.yml` |
+| Go tests on every build | `go vet` + `go test -race` on the security-relevant Go packages run before the library is built | `.github/actions/fork-tailscale-aar/action.yml` |
+| On-disk key check | The emulator `tailscale` scenario reads the app's private folder (rootable image) and fails if a private key is in clear text | `.github/fork-emulator/drive.py` |
+
+### Leak guard (nothing about your network reaches the public repository)
+`.github/fork-guard/scan.py` refuses IP addresses, Tailscale names and keys, e-mail addresses, MAC addresses, access tokens and
+private keys, except an explicit list of made-up placeholders (`allow.txt`; every entry must be example data).
+- **Build**: the first step of every build scans the fork's own files and stops before building or releasing.
+- **Commits**: `sh .github/fork-guard/install-hooks.sh` installs hooks that scan staged changes and the commit message.
+- **CI results**: emulator results have addresses, e-mails, names and MACs blanked and are then scanned; if anything is left,
+  they are deleted instead of published (the `emulator-results` branch and the run's artifacts are public).
+- **History**: `python3 .github/fork-guard/scan.py --history` scans every commit of the fork's authors, messages included.
+Rule for contributors (including Claude): never write a real address, device name, tailnet name or key into code, docs, tests,
+commit messages or CI output. Use `100.64.0.5`, `192.168.1.10`, `box.tail1234.ts.net` style examples.
