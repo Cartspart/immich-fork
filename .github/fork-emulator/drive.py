@@ -288,21 +288,21 @@ def scenario_view_menu(d):
 
 
 def open_tailscale_page(d):
-    """Photos tab -> profile picture -> Settings -> Advanced -> Tailscale. Returns True when the Tailscale page is open."""
+    """Photos tab -> profile picture -> Settings -> Networking -> Tailscale. Returns True when the Tailscale page is open."""
     d.tap(r"^Logged in as", wait=2)
     d.shot("profile_menu")
     if not d.tap(r"^Settings", wait=2.5):
         return False
     d.shot("settings")
-    if not d.tap(r"^Advanced", wait=2.5):
+    if not d.tap(r"^Networking", wait=2.5):
         return False
     w, h = d.screen_size()
-    for _ in range(8):  # the tile is at the bottom of the Advanced list
+    for _ in range(8):  # the tile is near the top of the Networking screen; scroll in case it is not in view
         if d.visible(r"^Tailscale", d.nodes()):
             break
         d.adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.75)), str(w // 2), str(int(h * 0.25)), "300")
         time.sleep(0.6)
-    d.shot("advanced")
+    d.shot("networking")
     if not d.tap(r"^Tailscale", wait=2.5):
         return False
     return d.visible(r"Connect through Tailscale", d.nodes())
