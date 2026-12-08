@@ -327,7 +327,8 @@ def check_tailscale_state_on_disk(d):
     markers = "privkey:|PrivateNodeKey|OldPrivateNodeKey|PrivateMachineKey"
     clear = []
     for f in files:
-        hits = d.adb("shell", "grep", "-a", "-c", "-E", markers, f).strip()
+        # One string, quoted: the device shell would otherwise treat the "|" in the pattern as a pipe.
+        hits = d.adb("shell", f"grep -a -c -E '{markers}' '{f}'").strip()
         if hits.isdigit() and int(hits) > 0:
             clear.append(f.replace(base + "/", ""))
     d.check("no key material is stored in clear text", not clear, ", ".join(clear))
