@@ -5,6 +5,7 @@ import 'package:immich_mobile/domain/models/settings_key.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/utils/background_sync.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/fork/network_switch/logic/network_announcer.dart'; // FORK(network-switch)
 import 'package:immich_mobile/fork/network_switch/logic/network_switch_logic.dart'; // FORK(network-switch)
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
@@ -157,6 +158,11 @@ class AuthService {
     }
 
     endpoint ??= await _setRemoteConnection();
+
+    if (endpoint != null) {
+      // FORK(network-switch): "Using Tailscale" / "Switched to local network" toast
+      NetworkAnnouncer.announce(endpoint, localEndpoint: _authRepository.getLocalEndpoint());
+    }
 
     return endpoint;
   }

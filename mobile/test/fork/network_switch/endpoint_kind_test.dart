@@ -30,6 +30,15 @@ void main() {
     expect(switchMessage(EndpointKind.remote), contains('remote'));
   });
 
+  test('announcement: using on first choice, switched on change, silent when unchanged', () {
+    expect(announcement(null, EndpointKind.tailscale), 'Using Tailscale');
+    expect(announcement(null, EndpointKind.local), 'Using local network');
+    expect(announcement(null, EndpointKind.remote), 'Using remote network');
+    expect(announcement(EndpointKind.local, EndpointKind.local), isNull);
+    expect(announcement(EndpointKind.local, EndpointKind.tailscale), 'Switched to Tailscale');
+    expect(announcement(EndpointKind.tailscale, EndpointKind.local), contains('local'));
+  });
+
   test('withEndpointFirst puts a new address first and keeps an existing one in place', () {
     expect(withEndpointFirst(['https://a.example.com'], 'http://100.64.0.5:2283'), [
       'http://100.64.0.5:2283',

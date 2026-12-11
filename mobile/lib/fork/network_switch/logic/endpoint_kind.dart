@@ -36,6 +36,21 @@ String switchMessage(EndpointKind kind) => switch (kind) {
   EndpointKind.remote => 'Switched to your remote server',
 };
 
+String usingMessage(EndpointKind kind) => switch (kind) {
+  EndpointKind.local => 'Using local network',
+  EndpointKind.tailscale => 'Using Tailscale',
+  EndpointKind.remote => 'Using remote network',
+};
+
+/// What to tell the person when the address in use is [now] and the last one told about was [previous] (null = nothing
+/// told yet in this app run): "Using X" the first time, "Switched to X" when it changed, nothing when it did not.
+String? announcement(EndpointKind? previous, EndpointKind now) {
+  if (previous == null) {
+    return usingMessage(now);
+  }
+  return previous == now ? null : switchMessage(now);
+}
+
 /// [list] with [url] first, unless the same server is already in it (then it is returned unchanged).
 List<String> withEndpointFirst(List<String> list, String url) =>
     list.any((e) => sameEndpoint(e, url)) ? list : [url, ...list];

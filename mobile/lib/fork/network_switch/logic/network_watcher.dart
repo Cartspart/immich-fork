@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/fork/network_switch/data/network_switch_prefs_store.dart';
-import 'package:immich_mobile/fork/network_switch/logic/endpoint_kind.dart';
+import 'package:immich_mobile/fork/network_switch/logic/network_announcer.dart';
 import 'package:immich_mobile/fork/network_switch/logic/network_switch_logic.dart';
 import 'package:immich_mobile/fork/network_switch/model/network_switch_prefs.dart';
 import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
@@ -12,8 +12,9 @@ import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/providers/websocket.provider.dart';
+import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
-import 'package:immich_ui/immich_ui.dart';
+import 'package:immich_mobile/widgets/common/immich_toast.dart';
 import 'package:logging/logging.dart';
 
 /// A stable text form of a connectivity state, used to tell real changes from repeated reports.
@@ -59,6 +60,7 @@ class NetworkWatcher {
 
   NetworkWatcher(this._ref) {
     _ref.read(networkSwitchPrefsProvider); // loads the saved prefs
+    NetworkAnnouncer.register(_toast);
     _subscription = Connectivity().onConnectivityChanged.listen(_onChange, onError: (_) {});
     // The stream only reports changes, so the starting state has to be read separately. Without it the first real
     // change (e.g. home Wi-Fi -> mobile data) would be mistaken for the starting state and ignored.
@@ -121,13 +123,32 @@ class NetworkWatcher {
     _ref.read(websocketProvider.notifier).disconnect();
     await _ref.read(serverInfoProvider.notifier).getServerVersion();
     _ref.read(websocketProvider.notifier).connect();
+  }
 
-    final kind = classifyEndpoint(after, localEndpoint: _ref.read(appConfigProvider).network.localEndpoint);
-    const SnackbarManager().show(switchMessage(kind), SnackbarType.info, duration: const Duration(seconds: 3));
+  Timer? _toastTimer;
+
+  /// Shows [message] with Immich's own toast (small rounded pill above the bottom bar). At app start the choice is made
+  /// while the splash screen is still up, so the toast waits (up to about 20 s) until the person is logged in and the
+  /// main screen is showing. A newer message replaces one that is still waiting.
+  void _toast(String message) {
+    _toastTimer?.cancel();
+    var tries = 0;
+    _toastTimer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
+      tries++;
+      final context = _ref.read(appRouterProvider).navigatorKey.currentState?.overlay?.context;
+      final ready = context != null && context.mounted && _ref.read(authProvider).isAuthenticated;
+      if (ready && tries >= 2) {
+        timer.cancel();
+        ImmichToast.show(context: context, msg: message, durationInSecond: 2);
+      } else if (tries >= 40) {
+        timer.cancel();
+      }
+    });
   }
 
   void dispose() {
     _timer?.cancel();
+    _toastTimer?.cancel();
     unawaited(_subscription?.cancel());
   }
 }
