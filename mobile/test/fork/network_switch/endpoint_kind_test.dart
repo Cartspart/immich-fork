@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/fork/network_switch/logic/endpoint_kind.dart';
+import 'package:immich_mobile/fork/network_switch/logic/network_announcer.dart';
 
 void main() {
   test('endpoint identity ignores scheme default ports, /api and case', () {
@@ -37,6 +38,27 @@ void main() {
     expect(announcement(EndpointKind.local, EndpointKind.local), isNull);
     expect(announcement(EndpointKind.local, EndpointKind.tailscale), 'Switched to Tailscale');
     expect(announcement(EndpointKind.tailscale, EndpointKind.local), contains('local'));
+  });
+
+  group('NetworkAnnouncer', () {
+    setUp(NetworkAnnouncer.reset);
+
+    test('a message that arrives before anyone listens is delivered on register', () {
+      NetworkAnnouncer.announce('http://100.64.0.5:2283/api');
+      final got = <String>[];
+      NetworkAnnouncer.register(got.add);
+      expect(got, ['Using Tailscale']);
+    });
+
+    test('says "Using" once, "Switched" on a change, and nothing when unchanged', () {
+      final got = <String>[];
+      NetworkAnnouncer.register(got.add);
+      const local = 'http://192.168.1.10:2283';
+      NetworkAnnouncer.announce('http://192.168.1.10:2283/api', localEndpoint: local);
+      NetworkAnnouncer.announce('http://192.168.1.10:2283/api', localEndpoint: local);
+      NetworkAnnouncer.announce('http://100.64.0.5:2283/api', localEndpoint: local);
+      expect(got, ['Using local network', 'Switched to Tailscale']);
+    });
   });
 
   test('withEndpointFirst puts a new address first and keeps an existing one in place', () {

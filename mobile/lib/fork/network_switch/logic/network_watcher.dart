@@ -6,6 +6,7 @@ import 'package:immich_mobile/fork/network_switch/data/network_switch_prefs_stor
 import 'package:immich_mobile/fork/network_switch/logic/network_announcer.dart';
 import 'package:immich_mobile/fork/network_switch/logic/network_switch_logic.dart';
 import 'package:immich_mobile/fork/network_switch/model/network_switch_prefs.dart';
+import 'package:immich_mobile/fork/network_switch/widgets/network_toast.dart';
 import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
@@ -14,7 +15,6 @@ import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/providers/websocket.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
-import 'package:immich_mobile/widgets/common/immich_toast.dart';
 import 'package:logging/logging.dart';
 
 /// A stable text form of a connectivity state, used to tell real changes from repeated reports.
@@ -127,19 +127,18 @@ class NetworkWatcher {
 
   Timer? _toastTimer;
 
-  /// Shows [message] with Immich's own toast (small rounded pill above the bottom bar). At app start the choice is made
-  /// while the splash screen is still up, so the toast waits (up to about 20 s) until the person is logged in and the
-  /// main screen is showing. A newer message replaces one that is still waiting.
+  /// Shows [message] as a small pill above the bottom bar ([NetworkToast]). At app start the choice is made while the
+  /// splash screen is still up, so the toast waits (up to about 20 s) until the person is logged in and the main screen
+  /// is showing. A newer message replaces one that is still waiting.
   void _toast(String message) {
     _toastTimer?.cancel();
     var tries = 0;
     _toastTimer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
       tries++;
-      final context = _ref.read(appRouterProvider).navigatorKey.currentState?.overlay?.context;
-      final ready = context != null && context.mounted && _ref.read(authProvider).isAuthenticated;
-      if (ready && tries >= 2) {
+      final overlay = _ref.read(appRouterProvider).navigatorKey.currentState?.overlay;
+      if (overlay != null && overlay.mounted && _ref.read(authProvider).isAuthenticated && tries >= 2) {
         timer.cancel();
-        ImmichToast.show(context: context, msg: message, durationInSecond: 2);
+        NetworkToast.show(overlay, message);
       } else if (tries >= 40) {
         timer.cancel();
       }

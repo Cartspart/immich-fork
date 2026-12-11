@@ -500,7 +500,8 @@ Builds on Immich's own "Automatic URL switching" (Settings > Networking) instead
    location permission. Risk: another LAN with the same address would match. The saved Wi-Fi name check stays the default.
 4. Two switches in Settings > Networking (stored as `fork.network_switch.prefs`), and a "What do these settings do?" help card that
    explains every option on the screen.
-5. **Toast** with Immich's own `ImmichToast` (small rounded pill, centred, above the bottom bar): "Using local network / Tailscale /
+5. **Toast** (`NetworkToast`: a small rounded pill, centred, above the bottom bar, styled like Immich's own toast, which needs a page
+   context that a background decision does not have): "Using local network / Tailscale /
    remote network" the first time the address is chosen after the app starts, and "Switched to ..." when it changes later (live
    switch or on resume). Nothing when it stays the same. At start it waits until you are logged in and the main screen is up.
 6. **Tailscale address in External network**: while connected, the Tailscale page adds the address the app is logged in with (if it is
