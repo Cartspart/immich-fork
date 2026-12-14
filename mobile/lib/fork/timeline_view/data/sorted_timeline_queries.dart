@@ -52,6 +52,22 @@ class TimelineViewSortedQueries {
     );
   }
 
+  /// The locked folder (the user's assets with locked visibility), by any date or by file size, optionally videos only.
+  TimelineQuery locked(String userId, TimelineSortField sort, {TimelineFilter filter = TimelineFilter.defaults}) {
+    final tables = <ResultSetImplementation>{_db.remoteAssetEntity, _db.localAssetEntity, if (sort.isSize) _db.remoteExifEntity};
+    final order = _AssetOrder(load: () => _loadKeys(SortedTimelineSql.lockedAssetOrder(userId, sort, filter), tables));
+    final buckets = SortedTimelineSql.lockedBuckets(userId, sort, filter);
+    return (
+      bucketSource: () => _db
+          .customSelect(buckets.sql, variables: buckets.variables, readsFrom: tables)
+          .watch()
+          .map(_toBuckets)
+          .map(order.invalidateOn),
+      assetSource: (offset, count) => order.page(offset, count, _hydrate),
+      origin: TimelineOrigin.lockedFolder,
+    );
+  }
+
   /// A remote album, ordered ascending or descending according to the album's own order setting.
   TimelineQuery remoteAlbum(
     String albumId,

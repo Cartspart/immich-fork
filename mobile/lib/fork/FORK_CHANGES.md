@@ -577,3 +577,9 @@ Code: `mobile/lib/fork/video_edit/` (Dart) and `mobile/android/app/src/main/kotl
   handles (`frameAt`, MediaMetadataRetriever), and a translucent old -> new size badge. Save progress falls back to output size vs
   estimate when Media3 reports none. Private/archived originals give private/archived copies.
 - Hooks (all `FORK(video-edit)`): `presentation/widgets/asset_viewer/bottom_bar.widget.dart`, `MainActivity.kt`, `android/app/build.gradle`, `libs.versions.toml`.
+
+## Locked folder: file size sort and a "Videos only" filter (part of timeline-view)
+
+The locked folder now offers the same size sorts as the Photos tab (largest / smallest first, answered by the database via
+`SortedTimelineQueries.locked`) and a Filter entry with "Videos only" (`TimelineFilter.videosOnly`, off by default, offered on
+this screen only). Hook: `presentation/pages/locked_folder.page.dart` passes `sqlSorted` / `filteredSql` (FORK(timeline-view)).

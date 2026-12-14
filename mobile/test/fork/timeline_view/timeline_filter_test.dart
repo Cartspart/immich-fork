@@ -97,4 +97,17 @@ void main() {
       expect(TimelineViewSurface.favorite.allowedSorts, isNot(contains(TimelineSortField.sizeSmallest)));
     });
   });
+
+  test('locked folder: file size sorts, a videos-only filter, and the SQL only reads locked live assets', () {
+    expect(TimelineViewSurface.lockedFolder.allowedSorts, containsAll([TimelineSortField.size, TimelineSortField.sizeSmallest]));
+    expect(TimelineViewSurface.lockedFolder.hasFilter, isTrue);
+    const f = TimelineFilter(videosOnly: true);
+    expect(TimelineFilter.fromJson(f.toJson()), f);
+    expect(f, isNot(TimelineFilter.defaults));
+    final sql = SortedTimelineSql.lockedAssetOrder('user', TimelineSortField.sizeSmallest, f).sql;
+    expect(sql, contains('rae.visibility = 3'));
+    expect(sql, contains('rae.type = 2'));
+    expect(sql, contains('ASC'));
+    expect(SortedTimelineSql.lockedBuckets('user', TimelineSortField.size).sql, isNot(contains('rae.type = 2')));
+  });
 }

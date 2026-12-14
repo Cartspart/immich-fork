@@ -407,7 +407,11 @@ class _FilterSheet extends ConsumerWidget {
     );
 
     final List<Widget> options;
-    if (surface.isDeviceScreen) {
+    if (surface == TimelineViewSurface.lockedFolder) {
+      options = [
+        option('Videos only', 'Hide photos, show only videos', filter.videosOnly, (v) => filter.copyWith(videosOnly: v)),
+      ];
+    } else if (surface.isDeviceScreen) {
       options = [
         option('Synced', 'Also on the server', filter.synced, (v) => filter.copyWith(synced: v)),
         option(
@@ -439,7 +443,7 @@ class _FilterSheet extends ConsumerWidget {
           children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text('Show photos that are', style: TextStyle(fontWeight: FontWeight.w600)),
+              child: Text(surface == TimelineViewSurface.lockedFolder ? 'Show' : 'Show photos that are', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
             ...options,
             Padding(

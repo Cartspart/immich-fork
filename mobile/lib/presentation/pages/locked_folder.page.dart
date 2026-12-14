@@ -62,7 +62,7 @@ class _LockedFolderPageState extends ConsumerState<LockedFolderPage> with Widget
             throw Exception('User must be logged in to access locked folder');
           }
 
-          final timelineService = createTimelineViewService(ref, TimelineViewSurface.lockedFolder, (repo, by) => repo.locked(user.id, by)); // FORK(timeline-view)
+          final timelineService = createTimelineViewService(ref, TimelineViewSurface.lockedFolder, (repo, by) => repo.locked(user.id, by), sqlSorted: (queries, sort) => queries.locked(user.id, sort), filteredSql: (queries, sort, filter) => queries.locked(user.id, sort, filter: filter)); // FORK(timeline-view)
           ref.onDispose(timelineService.dispose);
           return timelineService;
         }),

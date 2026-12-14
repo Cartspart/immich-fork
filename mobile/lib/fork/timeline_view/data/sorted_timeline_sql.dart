@@ -256,6 +256,37 @@ ORDER BY ${_remoteDay(sort)} $direction, ${_remoteOrder(sort, direction == 'ASC'
     return SqlStatement(sql, [Variable.withString(albumId)]);
   }
 
+  // ---- Locked folder -----------------------------------------------------------------------------------------------
+
+  // Same rows as upstream's `locked` query: the signed-in user's live assets whose visibility is "locked" (3).
+  // AssetType.video is 2; both numbers are the enum indexes the tables store.
+  static String _lockedWhere(TimelineFilter filter) =>
+      'rae.deleted_at IS NULL AND rae.visibility = 3 AND rae.group_date IS NOT NULL AND rae.owner_id = ?${filter.videosOnly ? ' AND rae.type = 2' : ''}';
+
+  /// Day buckets for the locked folder.
+  static SqlStatement lockedBuckets(String userId, TimelineSortField sortChoice, [TimelineFilter filter = TimelineFilter.defaults]) {
+    final sort = sortChoice.field;
+    final dir = sortChoice.ascending ? 'ASC' : 'DESC';
+    return SqlStatement(
+      'SELECT COUNT(*) AS asset_count, ${_remoteDay(sort)} AS bucket_date FROM remote_asset_entity rae '
+      'WHERE ${_lockedWhere(filter)} GROUP BY bucket_date ORDER BY bucket_date $dir',
+      [Variable.withString(userId)],
+    );
+  }
+
+  /// Every asset key of the locked folder in the same order as [lockedBuckets].
+  static SqlStatement lockedAssetOrder(String userId, TimelineSortField sortChoice, [TimelineFilter filter = TimelineFilter.defaults]) {
+    final sort = sortChoice.field;
+    final asc = sortChoice.ascending;
+    final dir = asc ? 'ASC' : 'DESC';
+    return SqlStatement(
+      "SELECT 'r' AS kind, rae.id AS id FROM remote_asset_entity rae ${_isSize(sort) ? _sizeJoin : ''} "
+      'WHERE ${_lockedWhere(filter)} '
+      'ORDER BY ${_remoteDay(sort)} $dir, ${_remoteOrder(sort, asc)} $dir, rae.id $dir',
+      [Variable.withString(userId)],
+    );
+  }
+
   // ---- Device screens ("On this device" albums and Recents) -------------------------------------------------------
 
   // A server record of the signed-in user with the same checksum exists (what the cloud badge on a device photo shows).

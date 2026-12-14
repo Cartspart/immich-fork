@@ -100,7 +100,7 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
       TimelineSortField.modified,
       TimelineSortField.modifiedOldest,
     },
-    TimelineViewSurface.main || TimelineViewSurface.album => const {
+    TimelineViewSurface.main || TimelineViewSurface.album || TimelineViewSurface.lockedFolder => const {
       TimelineSortField.taken,
       TimelineSortField.takenOldest,
       TimelineSortField.modified,
@@ -148,22 +148,27 @@ class TimelineFilter {
   final bool deviceOnly;
   final bool trashed;
 
+  /// Only videos (the locked folder only; every other screen leaves this off).
+  final bool videosOnly;
+
   const TimelineFilter({
     this.synced = true,
     this.serverOnly = true,
     this.deviceOnly = true,
     this.trashed = false,
+    this.videosOnly = false,
   });
 
   /// What the app showed before filters existed (trashed photos hidden).
   static const TimelineFilter defaults = TimelineFilter();
 
-  TimelineFilter copyWith({bool? synced, bool? serverOnly, bool? deviceOnly, bool? trashed}) =>
+  TimelineFilter copyWith({bool? synced, bool? serverOnly, bool? deviceOnly, bool? trashed, bool? videosOnly}) =>
       TimelineFilter(
         synced: synced ?? this.synced,
         serverOnly: serverOnly ?? this.serverOnly,
         deviceOnly: deviceOnly ?? this.deviceOnly,
         trashed: trashed ?? this.trashed,
+        videosOnly: videosOnly ?? this.videosOnly,
       );
 
   Map<String, Object?> toJson() => {
@@ -171,6 +176,7 @@ class TimelineFilter {
     'serverOnly': serverOnly,
     'deviceOnly': deviceOnly,
     'trashed': trashed,
+    'videosOnly': videosOnly,
   };
 
   factory TimelineFilter.fromJson(Object? json) {
@@ -183,6 +189,7 @@ class TimelineFilter {
       serverOnly: read('serverOnly', defaults.serverOnly),
       deviceOnly: read('deviceOnly', defaults.deviceOnly),
       trashed: read('trashed', defaults.trashed),
+      videosOnly: read('videosOnly', defaults.videosOnly),
     );
   }
 
@@ -193,15 +200,20 @@ class TimelineFilter {
           other.synced == synced &&
           other.serverOnly == serverOnly &&
           other.deviceOnly == deviceOnly &&
-          other.trashed == trashed);
+          other.trashed == trashed &&
+          other.videosOnly == videosOnly);
 
   @override
-  int get hashCode => Object.hash(synced, serverOnly, deviceOnly, trashed);
+  int get hashCode => Object.hash(synced, serverOnly, deviceOnly, trashed, videosOnly);
 }
 
 extension TimelineViewSurfaceFilter on TimelineViewSurface {
   /// Screens that have the filter button.
-  bool get hasFilter => this == TimelineViewSurface.main || this == TimelineViewSurface.album || isDeviceScreen;
+  bool get hasFilter =>
+      this == TimelineViewSurface.main ||
+      this == TimelineViewSurface.album ||
+      this == TimelineViewSurface.lockedFolder ||
+      isDeviceScreen;
 
   /// "On this device" album screens and Recents.
   bool get isDeviceScreen => this == TimelineViewSurface.localAlbum || this == TimelineViewSurface.recents;
