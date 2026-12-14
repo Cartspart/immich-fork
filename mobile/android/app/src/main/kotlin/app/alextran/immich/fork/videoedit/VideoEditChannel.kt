@@ -175,12 +175,16 @@ object VideoEditChannel {
       var buf = java.nio.ByteBuffer.allocate(maxBuf)
       val info = android.media.MediaCodec.BufferInfo()
       var lastReported = -1
+      // endUs is Long.MAX_VALUE when only the start is trimmed; adding to it would overflow and stop the copy at once.
+      val stopAfterUs = if (endUs > Long.MAX_VALUE - 1_000_000L) Long.MAX_VALUE else endUs + 1_000_000L
+      var videoSamples = 0
+      var lastVideoUs = 0L
       while (true) {
         if (cancelCopy) error("Cancelled")
         val idx = ex.sampleTrackIndex
         if (idx < 0) break
         val t = ex.sampleTime
-        if (t > endUs + 1_000_000L) break
+        if (t > stopAfterUs) break
         if (t in base..endUs) {
           val size = ex.sampleSize.toInt()
           if (size > buf.capacity()) buf = java.nio.ByteBuffer.allocate(size)
@@ -190,6 +194,10 @@ object VideoEditChannel {
           val key = if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
           info.set(0, n, t - base, key)
           muxer.writeSampleData(map[idx]!!, buf, info)
+          if (idx == videoTrack) {
+            videoSamples++
+            lastVideoUs = maxOf(lastVideoUs, t - base)
+          }
           val total = minOf(endUs, durationUs) - base
           if (total > 0) {
             val pct = ((t - base) * 100 / total).toInt().coerceIn(0, 99)
@@ -200,6 +208,11 @@ object VideoEditChannel {
           }
         }
         ex.advance()
+      }
+      // Never hand back a file that is cut short or empty: better to fail and let Dart ask about re-encoding.
+      val wanted = minOf(endUs, durationUs) - base
+      if (videoSamples == 0 || (wanted > 3_000_000L && lastVideoUs < wanted - 3_000_000L)) {
+        error("The copy stopped early (${lastVideoUs / 1000}s of ${wanted / 1000}s)")
       }
       return base
     } finally {
