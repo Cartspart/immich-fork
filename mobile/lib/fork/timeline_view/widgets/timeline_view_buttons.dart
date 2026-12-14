@@ -441,9 +441,12 @@ class _FilterSheet extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(surface == TimelineViewSurface.lockedFolder ? 'Show' : 'Show photos that are', style: TextStyle(fontWeight: FontWeight.w600)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text(
+                surface == TimelineViewSurface.lockedFolder ? 'Show' : 'Show photos that are',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
             ),
             ...options,
             Padding(
