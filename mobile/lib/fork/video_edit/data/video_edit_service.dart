@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
 import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
@@ -99,7 +100,7 @@ class VideoEditService {
 
   /// Exports the plan. A crop is checked against its size budget and retried at a lower bitrate; a result bigger than
   /// the original is never returned.
-  Future<File> export(EditSource source, VideoInfo info, EditPlan plan, {void Function(double)? onProgress}) async {
+  Future<File> export(EditSource source, EditVideoInfo info, EditPlan plan, {void Function(double)? onProgress}) async {
     final dir = await _workDir();
     final out = File(p.join(dir.path, 'edit_${DateTime.now().microsecondsSinceEpoch}.mp4'));
     final end = plan.range.endMs >= info.durationMs ? -1 : plan.range.endMs;

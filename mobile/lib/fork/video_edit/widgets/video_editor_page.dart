@@ -29,7 +29,7 @@ enum _Aspect { original, square, fourThree, sixteenNine, nineSixteen, free }
 
 class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
   EditSource? _source;
-  VideoInfo? _info;
+  EditVideoInfo? _info;
   String? _error;
   double _loadProgress = 0;
 
@@ -238,7 +238,7 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
     return d.inHours > 0 ? '${d.inHours}:${m.padLeft(2, '0')}:$s.$t' : '$m:$s.$t';
   }
 
-  Widget _editor(VideoInfo info) {
+  Widget _editor(EditVideoInfo info) {
     final plan = _plan;
     final estimate = VideoEditLogic.estimateBytes(plan, info);
     final trimOnly = plan.isTrimOnly();

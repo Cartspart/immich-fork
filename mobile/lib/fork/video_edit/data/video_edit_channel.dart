@@ -25,9 +25,9 @@ class VideoEditChannel {
     });
   }
 
-  static Future<VideoInfo> probe(String path) async {
+  static Future<EditVideoInfo> probe(String path) async {
     final m = await _channel.invokeMapMethod<Object?, Object?>('probe', {'path': path});
-    return VideoInfo.fromMap(m ?? const {});
+    return EditVideoInfo.fromMap(m ?? const {});
   }
 
   /// Trims and/or crops [input] into [output]. [bitrate] applies to the re-encoded video only.

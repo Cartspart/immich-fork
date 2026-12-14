@@ -17,11 +17,11 @@ class VideoEditLogic {
   static const int minBitrate = 150000;
   static const int maxRetries = 2;
 
-  static double keptFraction(EditPlan plan, VideoInfo info) =>
+  static double keptFraction(EditPlan plan, EditVideoInfo info) =>
       info.durationMs <= 0 ? 1 : (plan.keptMs / info.durationMs).clamp(0.0, 1.0);
 
   /// Video bitrate to ask the encoder for, or null when nothing is re-encoded (trim only).
-  static int? targetBitrate(EditPlan plan, VideoInfo info) {
+  static int? targetBitrate(EditPlan plan, EditVideoInfo info) {
     if (plan.isTrimOnly() || info.bitrate <= 0) {
       return null;
     }
@@ -33,7 +33,7 @@ class VideoEditLogic {
   }
 
   /// Rough size of the result, for the pre-flight line in the editor.
-  static int estimateBytes(EditPlan plan, VideoInfo info) {
+  static int estimateBytes(EditPlan plan, EditVideoInfo info) {
     final fraction = keptFraction(plan, info);
     if (plan.isTrimOnly()) {
       return (info.sizeBytes * fraction).round();
@@ -47,7 +47,7 @@ class VideoEditLogic {
   }
 
   /// The most bytes a finished export may have before it is retried at a lower bitrate.
-  static int budgetBytes(EditPlan plan, VideoInfo info) {
+  static int budgetBytes(EditPlan plan, EditVideoInfo info) {
     final est = estimateBytes(plan, info);
     return math.min(info.sizeBytes, (est * 1.08).round());
   }

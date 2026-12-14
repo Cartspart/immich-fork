@@ -3,7 +3,7 @@ import 'package:immich_mobile/fork/video_edit/logic/video_edit_logic.dart';
 import 'package:immich_mobile/fork/video_edit/model/video_edit_models.dart';
 
 void main() {
-  const info = VideoInfo(
+  const info = EditVideoInfo(
     width: 1920,
     height: 1080,
     durationMs: 60000,
@@ -32,7 +32,7 @@ void main() {
     final h264 = VideoEditLogic.targetBitrate(plan(crop: const CropRect(0, 0, 1, 0.5), hevc: true), info)!;
     final same = VideoEditLogic.targetBitrate(plan(crop: const CropRect(0, 0, 1, 0.5)), info)!;
     expect(h264, lessThan(same));
-    const hevcInfo = VideoInfo(width: 1920, height: 1080, durationMs: 60000, bitrate: 20000000, sizeBytes: 150000000, mime: 'video/hevc');
+    const hevcInfo = EditVideoInfo(width: 1920, height: 1080, durationMs: 60000, bitrate: 20000000, sizeBytes: 150000000, mime: 'video/hevc');
     final unchanged = VideoEditLogic.targetBitrate(plan(crop: const CropRect(0, 0, 1, 0.5), hevc: true), hevcInfo)!;
     expect(unchanged, same);
   });

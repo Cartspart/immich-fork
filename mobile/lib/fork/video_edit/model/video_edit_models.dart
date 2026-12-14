@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 /// What the native side reports about a video file. [width] and [height] are as displayed (rotation applied).
-class VideoInfo {
+class EditVideoInfo {
   final int width;
   final int height;
   final int durationMs;
@@ -11,7 +11,7 @@ class VideoInfo {
   final bool hasAudio;
   final bool isHdr;
 
-  const VideoInfo({
+  const EditVideoInfo({
     required this.width,
     required this.height,
     required this.durationMs,
@@ -22,7 +22,7 @@ class VideoInfo {
     this.isHdr = false,
   });
 
-  factory VideoInfo.fromMap(Map<Object?, Object?> m) => VideoInfo(
+  factory EditVideoInfo.fromMap(Map<Object?, Object?> m) => EditVideoInfo(
     width: (m['width'] as num?)?.toInt() ?? 0,
     height: (m['height'] as num?)?.toInt() ?? 0,
     durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
@@ -108,5 +108,5 @@ class EditPlan {
   /// Only trimming: the file's compressed video can be copied as is.
   bool isTrimOnly() => crop.isFull && !toHevc;
 
-  bool isNoop(VideoInfo info) => isTrimOnly() && segments.length == 1 && range.startMs <= 0 && range.endMs >= info.durationMs;
+  bool isNoop(EditVideoInfo info) => isTrimOnly() && segments.length == 1 && range.startMs <= 0 && range.endMs >= info.durationMs;
 }
