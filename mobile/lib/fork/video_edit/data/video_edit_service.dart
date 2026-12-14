@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
@@ -134,22 +135,35 @@ class VideoEditService {
         throw 'This phone cannot encode HEVC';
       }
       final tooBig = result.sizeBytes > budget;
+      final tookRetry = attempt < VideoEditLogic.maxRetries;
+
+      // A trim that could not be done as a plain copy (the file was re-encoded with default settings) can come out
+      // bigger than the original. Redo it as a re-encode at the source's own bitrate, which cannot be bigger.
+      if (bitrate == null && tookRetry && info.bitrate > 0 && (tooBig || result.videoProcess == 1)) {
+        bitrate = math.max(VideoEditLogic.minBitrate, (info.bitrate * VideoEditLogic.headroom * (plan.toHevc ? VideoEditLogic.hevcFactor : 1)).round());
+        _log.info('Trim was not a plain copy and came out too big, redoing it at the source bitrate');
+        continue;
+      }
       if (!tooBig || bitrate == null) {
         if (result.sizeBytes > info.sizeBytes) {
           await out.delete();
-          throw 'The result would be bigger than the original; trimming only will keep the size down';
+          throw _tooBigMessage(result, info);
         }
         return ExportReport(out, result, DateTime.now().difference(started));
       }
-      if (attempt >= VideoEditLogic.maxRetries) {
+      if (!tookRetry) {
         if (result.sizeBytes <= info.sizeBytes) return ExportReport(out, result, DateTime.now().difference(started));
         await out.delete();
-        throw 'The result would be bigger than the original; trimming only will keep the size down';
+        throw _tooBigMessage(result, info);
       }
       bitrate = VideoEditLogic.retryBitrate(usedBitrate: bitrate, actualBytes: result.sizeBytes, budget: budget);
       _log.info('Export was over budget, retrying at a lower bitrate');
     }
   }
+
+  String _tooBigMessage(ExportOutcome result, EditVideoInfo info) =>
+      'The edited video (${VideoEditLogic.formatBytes(result.sizeBytes)}, ${result.processLabel}) would be bigger than the '
+      'original (${VideoEditLogic.formatBytes(info.sizeBytes)}), so it was not saved';
 
   /// Saves the edited [file] and gives it the original's data. Never throws for the optional steps: each failure is
   /// reported in [SaveOutcome.warnings].
