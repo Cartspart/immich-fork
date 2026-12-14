@@ -553,7 +553,9 @@ commit messages or CI output. Use `100.64.0.5`, `192.168.1.10`, `box.tail1234.ts
 Code: `mobile/lib/fork/video_edit/` (Dart) and `mobile/android/app/src/main/kotlin/app/alextran/immich/fork/videoedit/VideoEditChannel.kt`
 (native export, Media3 Transformer 1.10.0). Entry: an "Edit" button in the viewer's bottom bar for videos, right after Share (also in the private view, not in the trash).
 
-- **Trim only** copies the compressed video (no re-encode, no quality loss); Media3 re-encodes at most the first partial GOP.
+- **Trim only** is a lossless copy done by our own remux (`trimCopy` in VideoEditChannel.kt: MediaExtractor + MediaMuxer, no decoding,
+  no re-encode, no quality loss). The start snaps back to the keyframe at or before it (up to a second or two earlier, the popup says
+  so); the end is exact. If a file cannot be copied this way, the user is asked before anything is re-encoded (Media3 path).
 - **Crop** needs a re-encode: same codec (or HEVC if the switch is on, shown for H.264 sources only, off by default), bitrate =
   source bitrate x kept area x 0.95. After export the size is compared with the budget and retried at a lower bitrate (max 2
   retries). A result bigger than the original is discarded with a message suggesting trim only. Audio is never re-encoded.

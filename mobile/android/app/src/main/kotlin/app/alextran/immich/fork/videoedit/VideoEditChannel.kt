@@ -45,6 +45,7 @@ object VideoEditChannel {
   private lateinit var channel: MethodChannel
   private var transformer: Transformer? = null
   private var progressTick: Runnable? = null
+  @Volatile private var cancelCopy = false
 
   fun setUp(ctx: Context, messenger: BinaryMessenger) {
     context = ctx.applicationContext
@@ -57,6 +58,7 @@ object VideoEditChannel {
       "probe" -> async(result) { probe(call.argument<String>("path")!!) }
       "export" -> export(call, result)
       "frameAt" -> async(result) { frameAt(call.argument<String>("path")!!, (call.argument<Number>("ms") ?: 0).toLong(), (call.argument<Number>("maxSide") ?: 960).toInt()) }
+      "trimCopy" -> trimCopy(call, result)
       "cancel" -> { cancel(); result.success(null) }
       "saveToGallery" -> async(result) { saveToGallery(call) }
       else -> result.notImplemented()
@@ -98,6 +100,113 @@ object VideoEditChannel {
       )
     } finally {
       r.release()
+    }
+  }
+
+  /**
+   * Lossless trim: the compressed video and audio are copied sample by sample, nothing is decoded or re-encoded, so no
+   * quality is lost and the size follows the kept time. The start snaps back to the keyframe at or before it (the result
+   * starts up to a second or two earlier); the end is exact to the frame. Fails (and Dart then asks) when the file's
+   * codecs or container cannot be written to MP4 this way.
+   */
+  private fun trimCopy(call: MethodCall, result: MethodChannel.Result) {
+    val input = call.argument<String>("input")!!
+    val output = call.argument<String>("output")!!
+    val startUs = (call.argument<Number>("startMs") ?: 0).toLong() * 1000
+    val endMs = (call.argument<Number>("endMs") ?: -1).toLong()
+    val endUs = if (endMs > 0) endMs * 1000 else Long.MAX_VALUE
+    cancelCopy = false
+    io.execute {
+      try {
+        val actualStartUs = copyTrim(input, output, startUs, endUs)
+        main.post {
+          result.success(mapOf("sizeBytes" to File(output).length(), "videoProcess" to 2, "startMs" to actualStartUs / 1000))
+        }
+      } catch (t: Throwable) {
+        File(output).delete()
+        main.post { result.error("copy_failed", t.message ?: t.javaClass.simpleName, null) }
+      }
+    }
+  }
+
+  private fun copyTrim(input: String, output: String, startUs: Long, endUs: Long): Long {
+    val ex = android.media.MediaExtractor()
+    val retr = MediaMetadataRetriever()
+    var muxer: android.media.MediaMuxer? = null
+    var started = false
+    try {
+      ex.setDataSource(input)
+      retr.setDataSource(input)
+      muxer = android.media.MediaMuxer(output, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+      val map = HashMap<Int, Int>()
+      var videoTrack = -1
+      var maxBuf = 1 shl 20
+      var durationUs = (retr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
+      for (i in 0 until ex.trackCount) {
+        val f = ex.getTrackFormat(i)
+        val mime = f.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+        if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+          ex.selectTrack(i)
+          map[i] = muxer.addTrack(f)
+          if (mime.startsWith("video/") && videoTrack < 0) videoTrack = i
+          if (f.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            maxBuf = maxOf(maxBuf, f.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE))
+          }
+        }
+      }
+      if (videoTrack < 0) error("No video track")
+      (retr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull())?.let { muxer.setOrientationHint(it) }
+      // Embedded location (ISO 6709, e.g. +12.3456-123.4567/), when the file has one.
+      retr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.let { loc ->
+        Regex("([+-]\\d+\\.?\\d*)([+-]\\d+\\.?\\d*)").find(loc)?.let {
+          try { muxer.setLocation(it.groupValues[1].toFloat(), it.groupValues[2].toFloat()) } catch (_: Throwable) {}
+        }
+      }
+
+      // The keyframe at or before the start, found with the video track alone.
+      for (i in map.keys) if (i != videoTrack) ex.unselectTrack(i)
+      ex.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+      val base = maxOf(0L, ex.sampleTime)
+      for (i in map.keys) if (i != videoTrack) ex.selectTrack(i)
+      ex.seekTo(base, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+
+      muxer.start()
+      started = true
+      var buf = java.nio.ByteBuffer.allocate(maxBuf)
+      val info = android.media.MediaCodec.BufferInfo()
+      var lastReported = -1
+      while (true) {
+        if (cancelCopy) error("Cancelled")
+        val idx = ex.sampleTrackIndex
+        if (idx < 0) break
+        val t = ex.sampleTime
+        if (t > endUs + 1_000_000L) break
+        if (t in base..endUs) {
+          val size = ex.sampleSize.toInt()
+          if (size > buf.capacity()) buf = java.nio.ByteBuffer.allocate(size)
+          buf.clear()
+          val n = ex.readSampleData(buf, 0)
+          if (n < 0) break
+          val key = if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+          info.set(0, n, t - base, key)
+          muxer.writeSampleData(map[idx]!!, buf, info)
+          val total = minOf(endUs, durationUs) - base
+          if (total > 0) {
+            val pct = ((t - base) * 100 / total).toInt().coerceIn(0, 99)
+            if (pct != lastReported) {
+              lastReported = pct
+              main.post { channel.invokeMethod("progress", pct) }
+            }
+          }
+        }
+        ex.advance()
+      }
+      return base
+    } finally {
+      try { if (started) muxer?.stop() } catch (_: Throwable) {}
+      try { muxer?.release() } catch (_: Throwable) {}
+      ex.release()
+      retr.release()
     }
   }
 
@@ -210,6 +319,7 @@ object VideoEditChannel {
   }
 
   private fun cancel() {
+    cancelCopy = true
     transformer?.cancel()
     stopProgress()
   }

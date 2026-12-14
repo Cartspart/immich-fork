@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
@@ -37,6 +38,12 @@ class EditSource {
 }
 
 /// What happened to the edited copy, for the summary the user sees.
+/// A trim that cannot be done as a lossless copy for this file; re-encoding would lose some quality.
+class NeedsReencode implements Exception {
+  final String reason;
+  const NeedsReencode(this.reason);
+}
+
 class ExportReport {
   final File file;
   final ExportOutcome outcome;
@@ -110,7 +117,14 @@ class VideoEditService {
 
   /// Exports the plan. A crop is checked against its size budget and retried at a lower bitrate; a result bigger than
   /// the original is never returned.
-  Future<ExportReport> export(EditSource source, EditVideoInfo info, EditPlan plan, {void Function(double)? onProgress}) async {
+  Future<ExportReport> export(
+    EditSource source,
+    EditVideoInfo info,
+    EditPlan plan, {
+    void Function(double)? onProgress,
+    void Function(String)? onStage,
+    bool allowReencode = false,
+  }) async {
     final dir = await _workDir();
     final out = File(p.join(dir.path, 'edit_${DateTime.now().microsecondsSinceEpoch}.mp4'));
     final end = plan.range.endMs >= info.durationMs ? -1 : plan.range.endMs;
@@ -118,7 +132,26 @@ class VideoEditService {
     final budget = VideoEditLogic.budgetBytes(plan, info);
     final started = DateTime.now();
 
+    // Trim only: copy the data as it is. No re-encode, so no quality loss; the start snaps back to a keyframe.
+    if (plan.isTrimOnly() && !allowReencode) {
+      onStage?.call('Trimming');
+      try {
+        final result = await VideoEditChannel.trimCopy(
+          input: source.file.path,
+          output: out.path,
+          startMs: plan.range.startMs,
+          endMs: end,
+          onProgress: onProgress,
+        );
+        return ExportReport(out, result, DateTime.now().difference(started));
+      } on PlatformException catch (e) {
+        _log.info('Lossless trim not possible: ${e.message}');
+        throw NeedsReencode(e.message ?? 'unsupported file');
+      }
+    }
+
     for (var attempt = 0;; attempt++) {
+      onStage?.call(attempt == 0 ? 'Re-encoding' : 'Re-encoding again to fit the size (${attempt + 1})');
       final result = await VideoEditChannel.export(
         input: source.file.path,
         output: out.path,

@@ -176,6 +176,47 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
     });
   }
 
+  /// Exports; when a lossless trim is not possible for this file, asks before re-encoding (some quality loss).
+  Future<ExportReport?> _exportWithConsent(VideoEditService service, EditVideoInfo info, EditPlan plan) async {
+    Future<ExportReport> run({required bool allowReencode}) => service.export(
+      _source!,
+      info,
+      plan,
+      allowReencode: allowReencode,
+      onStage: (s) {
+        if (mounted) {
+          setState(() {
+            _stage = s;
+            _exportProgress = 0;
+          });
+        }
+      },
+      onProgress: (p) => setState(() => _exportProgress = p),
+    );
+    try {
+      return await run(allowReencode: false);
+    } on NeedsReencode catch (e) {
+      if (!mounted) {
+        return null;
+      }
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cannot trim without re-encoding'),
+          content: Text(
+            'This video cannot be trimmed as a lossless copy (${e.reason}). Re-encoding is slower and can reduce the '
+            'quality a little. The result is never bigger than the original.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Re-encode')),
+          ],
+        ),
+      );
+      return yes == true ? run(allowReencode: true) : null;
+    }
+  }
+
   Future<void> _save() async {
     final info = _info!;
     final plan = _plan;
@@ -190,10 +231,15 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
     });
     try {
       await _player?.pause();
-      setState(() => _stage = 'Exporting');
-      final report = await service.export(_source!, info, plan, onProgress: (p) => setState(() => _exportProgress = p));
+      final report = await _exportWithConsent(service, info, plan);
+      if (report == null) {
+        return;
+      }
       final file = report.file;
-      _processNote = 'Video ${report.outcome.processLabel} in ${report.took.inSeconds}s.';
+      final snappedStart = report.outcome.startMs;
+      _processNote =
+          'Video ${report.outcome.processLabel} in ${report.took.inSeconds}s.'
+          '${snappedStart != null && snappedStart < plan.range.startMs ? ' It starts ${((plan.range.startMs - snappedStart) / 1000).toStringAsFixed(1)}s earlier than chosen, at the nearest keyframe.' : ''}';
       setState(() {
         _stage = 'Uploading';
         _exportProgress = 0;
