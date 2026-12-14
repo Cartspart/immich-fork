@@ -57,16 +57,21 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
   String _stage = 'Exporting';
   String _processNote = '';
 
+  late final VideoEditService _service;
+  bool _prepared = false;
+
   @override
   void initState() {
     super.initState();
+    _service = ref.read(videoEditServiceProvider);
     unawaited(_load());
   }
 
   @override
   void dispose() {
     unawaited(VideoEditChannel.cancel());
-    unawaited(ref.read(videoEditServiceProvider).clearWorkDir());
+    // The downloaded video stays cached for a few minutes (editing it again reuses it), then it is removed.
+    if (_prepared) _service.release();
     super.dispose();
   }
 
@@ -74,6 +79,11 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
     try {
       final service = ref.read(videoEditServiceProvider);
       final source = await service.prepare(widget.asset, onProgress: (p) => setState(() => _loadProgress = p));
+      _prepared = true;
+      if (!mounted) {
+        service.release();
+        return;
+      }
       final info = await VideoEditChannel.probe(source.file.path);
       if (info.durationMs <= 0 || info.width <= 0) {
         throw 'This video cannot be edited';
@@ -247,6 +257,7 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
       final outcome = await service.save(widget.asset, file, _source!, keptMs: plan.keptMs,
         onUploadProgress: (p) => setState(() => _exportProgress = p),
       );
+      await service.deleteOutput(file); // exported copies are never reused
       if (!mounted) {
         return;
       }

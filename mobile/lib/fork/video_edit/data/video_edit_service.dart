@@ -76,43 +76,101 @@ class VideoEditService {
     return dir;
   }
 
-  /// Removes everything left in the work folder (called when the editor opens and closes).
-  Future<void> clearWorkDir() async {
+  /// How long a downloaded server video (and anything else in the work folder) is kept after the editor closes, so
+  /// editing the same video again right away does not download it again.
+  static const Duration keepFor = Duration(minutes: 5);
+
+  Timer? _purgeTimer;
+  int _inUse = 0;
+
+  /// Deletes work-folder files that were last used more than [keepFor] ago ([all]: everything). Nothing is deleted
+  /// while an editor is open.
+  Future<void> purgeExpired({bool all = false}) async {
+    if (_inUse > 0) return;
     try {
       final dir = Directory(p.join((await getTemporaryDirectory()).path, cacheFolder));
-      if (dir.existsSync()) await dir.delete(recursive: true);
+      if (!dir.existsSync()) return;
+      final now = DateTime.now();
+      for (final entity in dir.listSync()) {
+        if (_inUse > 0) return;
+        if (all || now.difference(entity.statSync().modified) > keepFor) {
+          try {
+            entity.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      }
+    } catch (e) {
+      _log.warning('Cleaning the editor cache failed', e);
+    }
+  }
+
+  /// Called when the editor closes: the cached download stays for [keepFor] more, then everything stale is removed.
+  void release() {
+    if (_inUse > 0) _inUse--;
+    _purgeTimer?.cancel();
+    _purgeTimer = Timer(keepFor + const Duration(seconds: 5), () => unawaited(purgeExpired()));
+  }
+
+  /// Removes an exported file as soon as it has been saved or uploaded (it is never reused).
+  Future<void> deleteOutput(File file) async {
+    try {
+      if (file.existsSync()) await file.delete();
     } catch (_) {}
   }
 
-  /// The phone's file when there is one, otherwise the server original downloaded to the cache.
+  /// The phone's file when there is one, otherwise the server original: reused from the cache when it was downloaded
+  /// in the last few minutes, else downloaded. Pair every call with [release].
   Future<EditSource> prepare(BaseAsset asset, {void Function(double)? onProgress}) async {
-    final localId = asset.localId;
-    if (localId != null) {
-      final file = await _ref.read(storageRepositoryProvider).getFileForAsset(localId);
-      if (file != null) return EditSource(file, isTemporary: false);
-    }
-    final remoteId = asset.remoteId;
-    if (remoteId == null) throw 'The video file could not be found';
-
-    final dir = await _workDir();
-    final file = File(p.join(dir.path, 'source_${DateTime.now().microsecondsSinceEpoch}.mp4'));
-    final request = http.Request('GET', Uri.parse(getOriginalUrlForRemoteId(remoteId, edited: asset.isEdited)))
-      ..headers.addAll(ApiService.getRequestHeaders());
-    final response = await NetworkRepository.client.send(request);
-    if (response.statusCode != 200) throw 'The server answered ${response.statusCode}';
-    final total = response.contentLength ?? 0;
-    var received = 0;
-    final sink = file.openWrite();
+    _inUse++;
+    _purgeTimer?.cancel();
     try {
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) onProgress?.call(received / total);
+      final localId = asset.localId;
+      if (localId != null) {
+        final file = await _ref.read(storageRepositoryProvider).getFileForAsset(localId);
+        if (file != null) return EditSource(file, isTemporary: false);
       }
-    } finally {
+      final remoteId = asset.remoteId;
+      if (remoteId == null) throw 'The video file could not be found';
+
+      final dir = await _workDir();
+      final safeId = remoteId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final cached = File(p.join(dir.path, 'src_$safeId.mp4'));
+      if (cached.existsSync() && cached.lengthSync() > 0 && DateTime.now().difference(cached.statSync().modified) <= keepFor) {
+        cached.setLastModifiedSync(DateTime.now());
+        return EditSource(cached, isTemporary: true);
+      }
+
+      // Download to a .part file and rename when complete, so an interrupted download is never mistaken for the video.
+      final part = File('${cached.path}.part');
+      final request = http.Request('GET', Uri.parse(getOriginalUrlForRemoteId(remoteId, edited: asset.isEdited)))
+        ..headers.addAll(ApiService.getRequestHeaders());
+      final response = await NetworkRepository.client.send(request);
+      if (response.statusCode != 200) throw 'The server answered ${response.statusCode}';
+      final total = response.contentLength ?? 0;
+      var received = 0;
+      final sink = part.openWrite();
+      try {
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) onProgress?.call(received / total);
+        }
+      } catch (_) {
+        await sink.close();
+        await deleteOutput(part);
+        rethrow;
+      }
       await sink.close();
+      if (total > 0 && received != total) {
+        await deleteOutput(part);
+        throw 'The download was interrupted';
+      }
+      await part.rename(cached.path);
+      return EditSource(cached, isTemporary: true);
+    } catch (_) {
+      release();
+      rethrow;
     }
-    return EditSource(file, isTemporary: true);
   }
 
   /// Exports the plan. A crop is checked against its size budget and retried at a lower bitrate; a result bigger than

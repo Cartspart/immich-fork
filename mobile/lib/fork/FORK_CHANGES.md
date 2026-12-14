@@ -583,3 +583,9 @@ Code: `mobile/lib/fork/video_edit/` (Dart) and `mobile/android/app/src/main/kotl
 The locked folder now offers the same size sorts as the Photos tab (largest / smallest first, answered by the database via
 `SortedTimelineQueries.locked`) and a Filter entry with "Videos only" (`TimelineFilter.videosOnly`, off by default, offered on
 this screen only). Hook: `presentation/pages/locked_folder.page.dart` passes `sqlSorted` / `filteredSql` (FORK(timeline-view)).
+
+### Video editor cache
+A server-only video is downloaded to the app cache (`fork_video_edit`) as `src_<id>.mp4` (`.part` while downloading). It is kept
+for 5 minutes after the editor closes, so editing the same video again reuses it; a timer then removes everything older than that,
+and every app start clears the folder completely. Nothing is removed while an editor is open. Exported copies are deleted right
+after they are saved or uploaded. Hooks: `providers/app_life_cycle.provider.dart` (FORK(video-edit)).
