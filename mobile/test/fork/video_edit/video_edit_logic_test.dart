@@ -65,6 +65,11 @@ void main() {
     expect(plan(end: 59000).isNoop(info), isFalse);
   });
 
+  test('a crop dragged back to almost full counts as no crop', () {
+    expect(const CropRect(0.004, 0.0, 0.995, 1).isFull, isTrue);
+    expect(const CropRect(0.05, 0, 1, 1).isFull, isFalse);
+  });
+
   test('edited names do not stack', () {
     expect(VideoEditLogic.editedName('IMG_1.mov'), 'IMG_1_edited.mp4');
     expect(VideoEditLogic.editedName('IMG_1_edited.mp4'), 'IMG_1_edited.mp4');

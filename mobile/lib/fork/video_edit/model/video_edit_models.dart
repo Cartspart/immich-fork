@@ -51,7 +51,8 @@ class CropRect {
   double get width => right - left;
   double get height => bottom - top;
   double get area => width * height;
-  bool get isFull => left <= 0 && top <= 0 && right >= 1 && bottom >= 1;
+  /// Within 1% of the whole frame counts as no crop, so a frame dragged back by hand stays a fast, lossless trim.
+  bool get isFull => left <= 0.01 && top <= 0.01 && right >= 0.99 && bottom >= 0.99;
 
   /// Rounds each edge to an even pixel (video encoders need even dimensions) and keeps at least [minPx] pixels.
   CropRect snapped(int videoWidth, int videoHeight, {int minPx = 64}) {

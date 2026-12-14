@@ -166,6 +166,7 @@ object VideoEditChannel {
                 "sizeBytes" to File(output).length(),
                 "mime" to r.videoMimeType,
                 "optimization" to r.optimizationResult,
+                "videoProcess" to r.videoConversionProcess,
               ),
             )
           }

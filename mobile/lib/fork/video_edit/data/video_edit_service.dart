@@ -36,6 +36,14 @@ class EditSource {
 }
 
 /// What happened to the edited copy, for the summary the user sees.
+class ExportReport {
+  final File file;
+  final ExportOutcome outcome;
+  final Duration took;
+
+  const ExportReport(this.file, this.outcome, this.took);
+}
+
 class SaveOutcome {
   final bool savedToPhone;
   final bool uploaded;
@@ -101,12 +109,13 @@ class VideoEditService {
 
   /// Exports the plan. A crop is checked against its size budget and retried at a lower bitrate; a result bigger than
   /// the original is never returned.
-  Future<File> export(EditSource source, EditVideoInfo info, EditPlan plan, {void Function(double)? onProgress}) async {
+  Future<ExportReport> export(EditSource source, EditVideoInfo info, EditPlan plan, {void Function(double)? onProgress}) async {
     final dir = await _workDir();
     final out = File(p.join(dir.path, 'edit_${DateTime.now().microsecondsSinceEpoch}.mp4'));
     final end = plan.range.endMs >= info.durationMs ? -1 : plan.range.endMs;
     var bitrate = VideoEditLogic.targetBitrate(plan, info);
     final budget = VideoEditLogic.budgetBytes(plan, info);
+    final started = DateTime.now();
 
     for (var attempt = 0;; attempt++) {
       final result = await VideoEditChannel.export(
@@ -130,10 +139,10 @@ class VideoEditService {
           await out.delete();
           throw 'The result would be bigger than the original; trimming only will keep the size down';
         }
-        return out;
+        return ExportReport(out, result, DateTime.now().difference(started));
       }
       if (attempt >= VideoEditLogic.maxRetries) {
-        if (result.sizeBytes <= info.sizeBytes) return out;
+        if (result.sizeBytes <= info.sizeBytes) return ExportReport(out, result, DateTime.now().difference(started));
         await out.delete();
         throw 'The result would be bigger than the original; trimming only will keep the size down';
       }
@@ -144,7 +153,7 @@ class VideoEditService {
 
   /// Saves the edited [file] and gives it the original's data. Never throws for the optional steps: each failure is
   /// reported in [SaveOutcome.warnings].
-  Future<SaveOutcome> save(BaseAsset original, File file, EditSource source, {required int keptMs}) async {
+  Future<SaveOutcome> save(BaseAsset original, File file, EditSource source, {required int keptMs, void Function(double)? onUploadProgress}) async {
     final warnings = <String>[];
     var savedToPhone = false;
     var uploaded = false;
@@ -184,7 +193,7 @@ class VideoEditService {
       }
     } else if (hasRemote) {
       try {
-        await _uploadAndInherit(original, file, name, keptMs);
+        warnings.addAll(await _uploadAndInherit(original, file, name, keptMs, onUploadProgress));
         uploaded = true;
       } catch (e) {
         _log.warning('Upload of the edited copy failed', e);
@@ -195,7 +204,7 @@ class VideoEditService {
     return SaveOutcome(savedToPhone: savedToPhone, uploaded: uploaded, excluded: excluded, warnings: warnings);
   }
 
-  Future<void> _uploadAndInherit(BaseAsset original, File file, String name, int keptMs) async {
+  Future<List<String>> _uploadAndInherit(BaseAsset original, File file, String name, int keptMs, void Function(double)? onProgress) async {
     final result = await _ref
         .read(uploadRepositoryProvider)
         .uploadFile(
@@ -210,11 +219,15 @@ class VideoEditService {
             'duration': keptMs.toString(),
           },
           cancelToken: null,
+          onProgress: (sent, total) {
+            if (total > 0) onProgress?.call(sent / total);
+          },
           logContext: 'video edit',
         );
     final newId = result.remoteAssetId;
     if (!result.isSuccess || newId == null) throw result.errorMessage ?? 'upload failed';
 
+    final warnings = <String>[];
     final assets = _ref.read(assetServiceProvider);
     final albums = _ref.read(remoteAlbumServiceProvider);
     final oldId = original.remoteId!;
@@ -225,6 +238,7 @@ class VideoEditService {
       }
     } catch (e) {
       _log.warning('Adding the copy to albums failed', e);
+      warnings.add('Could not add the copy to the original\'s albums');
     }
     if (original is RemoteAsset) {
       // A copy of a private (or archived) video stays private (or archived).
@@ -233,10 +247,14 @@ class VideoEditService {
           await assets.update([newId], visibility: Option.some(original.visibility));
         } catch (e) {
           _log.warning('Copying the visibility failed', e);
+          warnings.add(original.visibility == AssetVisibility.locked
+              ? 'The copy could NOT be moved to the Locked folder: it is in your main timeline, please move it'
+              : 'Could not copy the archived state to the copy');
         }
       }
       if (original.isTrashed) await assets.trash([newId]);
     }
+    return warnings;
   }
 
   /// Moves the original to the trash: the phone copy to the phone's trash and the server copy to the server's.

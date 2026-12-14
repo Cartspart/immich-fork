@@ -6,7 +6,18 @@ import 'package:immich_mobile/fork/video_edit/model/video_edit_models.dart';
 class ExportOutcome {
   final int sizeBytes;
   final String? mime;
-  const ExportOutcome(this.sizeBytes, this.mime);
+
+  /// Media3's ExportResult.videoConversionProcess: 1 re-encoded, 2 copied, 3 copied with only the start re-encoded.
+  final int videoProcess;
+  const ExportOutcome(this.sizeBytes, this.mime, {this.videoProcess = 0});
+
+  /// What was done to the video, in words.
+  String get processLabel => switch (videoProcess) {
+    2 => 'copied without re-encoding',
+    3 => 'copied, only the first moments re-encoded',
+    1 => 're-encoded',
+    _ => 'processed',
+  };
 }
 
 /// The Dart end of the native channel (Kotlin: VideoEditChannel). Method names must match.
@@ -55,7 +66,7 @@ class VideoEditChannel {
         'hevc': hevc,
         'expectedBytes': expectedBytes,
       });
-      return ExportOutcome((m?['sizeBytes'] as num?)?.toInt() ?? 0, m?['mime'] as String?);
+      return ExportOutcome((m?['sizeBytes'] as num?)?.toInt() ?? 0, m?['mime'] as String?, videoProcess: (m?['videoProcess'] as num?)?.toInt() ?? 0);
     } finally {
       _onProgress = null;
     }

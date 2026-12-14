@@ -54,6 +54,8 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
 
   bool _busy = false;
   double _exportProgress = 0;
+  String _stage = 'Exporting';
+  String _processNote = '';
 
   @override
   void initState() {
@@ -188,8 +190,17 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
     });
     try {
       await _player?.pause();
-      final file = await service.export(_source!, info, plan, onProgress: (p) => setState(() => _exportProgress = p));
-      final outcome = await service.save(widget.asset, file, _source!, keptMs: plan.keptMs);
+      setState(() => _stage = 'Exporting');
+      final report = await service.export(_source!, info, plan, onProgress: (p) => setState(() => _exportProgress = p));
+      final file = report.file;
+      _processNote = 'Video ${report.outcome.processLabel} in ${report.took.inSeconds}s.';
+      setState(() {
+        _stage = 'Uploading';
+        _exportProgress = 0;
+      });
+      final outcome = await service.save(widget.asset, file, _source!, keptMs: plan.keptMs,
+        onUploadProgress: (p) => setState(() => _exportProgress = p),
+      );
       if (!mounted) {
         return;
       }
@@ -226,6 +237,7 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(summary),
+              if (_processNote.isNotEmpty) Text(_processNote),
               if (outcome.warnings.isNotEmpty) ...[const SizedBox(height: 8), ...outcome.warnings.map((w) => Text('• $w'))],
               const SizedBox(height: 12),
               CheckboxListTile(
@@ -299,7 +311,7 @@ class _VideoEditorPageState extends ConsumerState<VideoEditorPage> {
             CircularProgressIndicator(value: _exportProgress > 0 ? _exportProgress : null),
             const SizedBox(height: 12),
             Text(
-              _exportProgress > 0 ? 'Saving… ${(_exportProgress * 100).round()}%' : 'Saving…',
+              _exportProgress > 0 ? '$_stage… ${(_exportProgress * 100).round()}%' : '$_stage…',
               style: const TextStyle(color: Colors.white),
             ),
             TextButton(onPressed: VideoEditChannel.cancel, child: const Text('Cancel')),
