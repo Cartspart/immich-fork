@@ -92,6 +92,10 @@ dependencies {
   implementation libs.cronet.embedded
   implementation libs.media3.datasource.okhttp
   implementation libs.media3.datasource.cronet
+  // FORK(video-edit): lossless trim + crop export, see mobile/lib/fork/video_edit
+  implementation libs.media3.transformer
+  implementation libs.media3.effect
+  implementation libs.media3.common
   implementation libs.kotlinx.coroutines.android
   implementation libs.work.runtime.ktx
   implementation libs.concurrent.futures

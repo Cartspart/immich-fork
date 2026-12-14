@@ -8,6 +8,7 @@ import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/domain/utils/event_stream.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart'; // FORK(copy-image)
 import 'package:immich_mobile/fork/copy_image/copy_image.action.dart'; // FORK(copy-image)
+import 'package:immich_mobile/fork/video_edit/video_edit.action.dart'; // FORK(video-edit)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/actions/action.widget.dart';
 import 'package:immich_mobile/presentation/actions/archive.action.dart';
@@ -71,6 +72,7 @@ enum ActionButtonType {
   viewInTimeline,
   slideshow,
   copyToClipboard, // FORK(copy-image): must stay directly above `download` so it shows above it in the menu
+  editVideo, // FORK(video-edit)
   download,
   upload,
   openInBrowser,
@@ -103,6 +105,7 @@ enum ActionButtonType {
             context.asset.hasRemote && //
             context.isArchived,
       ActionButtonType.copyToClipboard => CurrentPlatform.isAndroid && context.asset.isImage, // FORK(copy-image)
+      ActionButtonType.editVideo => CurrentPlatform.isAndroid && context.asset.isVideo && !context.isInLockedView, // FORK(video-edit)
       ActionButtonType.download =>
         !context.isInLockedView && //
             context.asset.hasRemote && //
@@ -181,6 +184,7 @@ enum ActionButtonType {
       ActionButtonType.archive ||
       ActionButtonType.unarchive => ActionMenuItem(action: ArchiveAction(source: context.source)),
       ActionButtonType.copyToClipboard => ActionMenuItem(action: CopyImageAction(source: context.source)), // FORK(copy-image)
+      ActionButtonType.editVideo => ActionMenuItem(action: VideoEditAction(source: context.source)), // FORK(video-edit)
       ActionButtonType.download => ActionMenuItem(action: DownloadAction(source: context.source)),
       ActionButtonType.restoreTrash => ActionMenuItem(action: RestoreAction(source: context.source)),
       ActionButtonType.delete => ActionMenuItem(action: DeleteAction(source: context.source)),

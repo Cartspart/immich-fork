@@ -1,0 +1,241 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
+import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart';
+import 'package:immich_mobile/fork/remember_uploads/share_upload_matcher.dart';
+import 'package:immich_mobile/fork/video_edit/data/video_edit_channel.dart';
+import 'package:immich_mobile/fork/video_edit/logic/video_edit_logic.dart';
+import 'package:immich_mobile/fork/video_edit/model/video_edit_models.dart';
+import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/storage.provider.dart';
+import 'package:immich_mobile/repositories/upload.repository.dart';
+import 'package:immich_mobile/services/api.service.dart';
+import 'package:immich_mobile/utils/image_url_builder.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+/// Where the original video comes from, prepared for editing.
+class EditSource {
+  final File file;
+
+  /// True when the file was downloaded to the cache for this edit (server-only video) and must be removed afterwards.
+  final bool isTemporary;
+
+  const EditSource(this.file, {required this.isTemporary});
+}
+
+/// What happened to the edited copy, for the summary the user sees.
+class SaveOutcome {
+  final bool savedToPhone;
+  final bool uploaded;
+  final bool excluded;
+  final List<String> warnings;
+
+  const SaveOutcome({this.savedToPhone = false, this.uploaded = false, this.excluded = false, this.warnings = const []});
+}
+
+/// Gets the file to edit, exports it, then saves the copy and gives it the original's data (see FORK_CHANGES.md).
+class VideoEditService {
+  static final Logger _log = Logger('VideoEditService');
+  static const String cacheFolder = 'fork_video_edit';
+
+  final Ref _ref;
+
+  VideoEditService(this._ref);
+
+  Future<Directory> _workDir() async {
+    final dir = Directory(p.join((await getTemporaryDirectory()).path, cacheFolder));
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Removes everything left in the work folder (called when the editor opens and closes).
+  Future<void> clearWorkDir() async {
+    try {
+      final dir = Directory(p.join((await getTemporaryDirectory()).path, cacheFolder));
+      if (dir.existsSync()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  /// The phone's file when there is one, otherwise the server original downloaded to the cache.
+  Future<EditSource> prepare(BaseAsset asset, {void Function(double)? onProgress}) async {
+    final localId = asset.localId;
+    if (localId != null) {
+      final file = await _ref.read(storageRepositoryProvider).getFileForAsset(localId);
+      if (file != null) return EditSource(file, isTemporary: false);
+    }
+    final remoteId = asset.remoteId;
+    if (remoteId == null) throw 'The video file could not be found';
+
+    final dir = await _workDir();
+    final file = File(p.join(dir.path, 'source_${DateTime.now().microsecondsSinceEpoch}.mp4'));
+    final request = http.Request('GET', Uri.parse(getOriginalUrlForRemoteId(remoteId, edited: asset.isEdited)))
+      ..headers.addAll(ApiService.getRequestHeaders());
+    final response = await NetworkRepository.client.send(request);
+    if (response.statusCode != 200) throw 'The server answered ${response.statusCode}';
+    final total = response.contentLength ?? 0;
+    var received = 0;
+    final sink = file.openWrite();
+    try {
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (total > 0) onProgress?.call(received / total);
+      }
+    } finally {
+      await sink.close();
+    }
+    return EditSource(file, isTemporary: true);
+  }
+
+  /// Exports the plan. A crop is checked against its size budget and retried at a lower bitrate; a result bigger than
+  /// the original is never returned.
+  Future<File> export(EditSource source, VideoInfo info, EditPlan plan, {void Function(double)? onProgress}) async {
+    final dir = await _workDir();
+    final out = File(p.join(dir.path, 'edit_${DateTime.now().microsecondsSinceEpoch}.mp4'));
+    final end = plan.range.endMs >= info.durationMs ? -1 : plan.range.endMs;
+    var bitrate = VideoEditLogic.targetBitrate(plan, info);
+    final budget = VideoEditLogic.budgetBytes(plan, info);
+
+    for (var attempt = 0;; attempt++) {
+      final result = await VideoEditChannel.export(
+        input: source.file.path,
+        output: out.path,
+        startMs: plan.range.startMs,
+        endMs: end,
+        crop: plan.crop,
+        bitrate: bitrate,
+        hevc: plan.toHevc,
+        onProgress: onProgress,
+      );
+      if (plan.toHevc && result.mime != null && result.mime != 'video/hevc') {
+        await out.delete();
+        throw 'This phone cannot encode HEVC';
+      }
+      final tooBig = result.sizeBytes > budget;
+      if (!tooBig || bitrate == null) {
+        if (result.sizeBytes > info.sizeBytes) {
+          await out.delete();
+          throw 'The result would be bigger than the original; trimming only will keep the size down';
+        }
+        return out;
+      }
+      if (attempt >= VideoEditLogic.maxRetries) {
+        if (result.sizeBytes <= info.sizeBytes) return out;
+        await out.delete();
+        throw 'The result would be bigger than the original; trimming only will keep the size down';
+      }
+      bitrate = VideoEditLogic.retryBitrate(usedBitrate: bitrate, actualBytes: result.sizeBytes, budget: budget);
+      _log.info('Export was over budget, retrying at a lower bitrate');
+    }
+  }
+
+  /// Saves the edited [file] and gives it the original's data. Never throws for the optional steps: each failure is
+  /// reported in [SaveOutcome.warnings].
+  Future<SaveOutcome> save(BaseAsset original, File file, EditSource source, {required int keptMs}) async {
+    final warnings = <String>[];
+    var savedToPhone = false;
+    var uploaded = false;
+    var excluded = false;
+
+    final exclusions = await _ref.read(backupExclusionServiceProvider).load();
+    final originalExcluded = original.checksum != null && exclusions.checksums.contains(original.checksum);
+    final hasRemote = original.remoteId != null;
+    final hasLocal = original.localId != null && !source.isTemporary;
+    final name = VideoEditLogic.editedName(original.name);
+
+    if (hasLocal) {
+      try {
+        final entity = await AssetEntity.fromId(original.localId!);
+        await VideoEditChannel.saveToGallery(
+          path: file.path,
+          displayName: name,
+          relativePath: entity?.relativePath,
+          dateTaken: original.createdAt,
+          favorite: original.isFavorite,
+        );
+        savedToPhone = true;
+      } catch (e) {
+        _log.warning('Saving to the gallery failed', e);
+        warnings.add('Could not save the copy to the phone gallery');
+      }
+    }
+
+    if (originalExcluded) {
+      try {
+        final checksum = await fileChecksum(file);
+        await _ref.read(backupExclusionServiceProvider).add([ExclusionEntry(checksum: checksum, addedAt: DateTime.now())]);
+        excluded = true;
+      } catch (e) {
+        _log.warning('Excluding the copy failed', e);
+        warnings.add('Could not exclude the copy from backup; it may be uploaded');
+      }
+    } else if (hasRemote) {
+      try {
+        await _uploadAndInherit(original, file, name, keptMs);
+        uploaded = true;
+      } catch (e) {
+        _log.warning('Upload of the edited copy failed', e);
+        warnings.add('Could not upload the copy to the server');
+      }
+    }
+
+    return SaveOutcome(savedToPhone: savedToPhone, uploaded: uploaded, excluded: excluded, warnings: warnings);
+  }
+
+  Future<void> _uploadAndInherit(BaseAsset original, File file, String name, int keptMs) async {
+    final result = await _ref
+        .read(uploadRepositoryProvider)
+        .uploadFile(
+          file: file,
+          originalFileName: name,
+          fields: {
+            'deviceAssetId': 'fork-edit-${DateTime.now().microsecondsSinceEpoch}',
+            'deviceId': Store.get(StoreKey.deviceId),
+            'fileCreatedAt': original.createdAt.toUtc().toIso8601String(),
+            'fileModifiedAt': DateTime.now().toUtc().toIso8601String(),
+            'isFavorite': original.isFavorite.toString(),
+            'duration': keptMs.toString(),
+          },
+          cancelToken: null,
+          logContext: 'video edit',
+        );
+    final newId = result.remoteAssetId;
+    if (!result.isSuccess || newId == null) throw result.errorMessage ?? 'upload failed';
+
+    final assets = _ref.read(assetServiceProvider);
+    final albums = _ref.read(remoteAlbumServiceProvider);
+    final oldId = original.remoteId!;
+
+    try {
+      for (final album in await albums.getAlbumsContainingAsset(oldId)) {
+        await albums.addAssets(albumId: album.id, assetIds: [newId]);
+      }
+    } catch (e) {
+      _log.warning('Adding the copy to albums failed', e);
+    }
+    if (original is RemoteAsset && original.isTrashed) {
+      await assets.trash([newId]);
+    }
+  }
+
+  /// Moves the original to the trash: the phone copy to the phone's trash and the server copy to the server's.
+  Future<void> trashOriginal(BaseAsset original) async {
+    final assets = _ref.read(assetServiceProvider);
+    final remoteId = original.remoteId;
+    final localId = original.localId;
+    if (remoteId != null) await assets.trash([remoteId]);
+    if (localId != null) await assets.deleteLocal([localId], trash: true);
+  }
+}
+
+final videoEditServiceProvider = Provider((ref) => VideoEditService(ref));

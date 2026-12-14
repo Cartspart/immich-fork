@@ -547,3 +547,27 @@ private keys, except an explicit list of made-up placeholders (`allow.txt`; ever
 - **History**: `python3 .github/fork-guard/scan.py --history` scans every commit of the fork's authors, messages included.
 Rule for contributors (including Claude): never write a real address, device name, tailnet name or key into code, docs, tests,
 commit messages or CI output. Use `100.64.0.5`, `192.168.1.10`, `box.tail1234.ts.net` style examples.
+
+## Feature: video-edit (trim the ends and crop a video, without bloating it)
+
+Code: `mobile/lib/fork/video_edit/` (Dart) and `mobile/android/app/src/main/kotlin/app/alextran/immich/fork/videoedit/VideoEditChannel.kt`
+(native export, Media3 Transformer 1.10.0). Entry: "Edit video" in the viewer's three-dot menu (Android, one video).
+
+- **Trim only** copies the compressed video (no re-encode, no quality loss); Media3 re-encodes at most the first partial GOP.
+- **Crop** needs a re-encode: same codec (or HEVC if the switch is on, shown for H.264 sources only, off by default), bitrate =
+  source bitrate x kept area x 0.95. After export the size is compared with the budget and retried at a lower bitrate (max 2
+  retries). A result bigger than the original is discarded with a message suggesting trim only. Audio is never re-encoded.
+- **Pre-flight estimate** is shown in the editor (`logic/video_edit_logic.dart`, unit tested).
+- **The original is never modified.** The edit is a new file named `<name>_edited.mp4`.
+- **Inheritance**: phone copy goes to the same gallery folder with the original's date taken and favorite flag (MediaStore).
+  If uploaded, the server gets the original's created date and favorite flag, is added to the same albums, and is trashed if
+  the original was. Excluded originals: the copy is saved to the phone, added to the exclusion list (checksum) and not uploaded.
+  Not uploaded originals: the copy stays on the phone only. Server-only originals: downloaded to the cache, edited, uploaded,
+  nothing kept on the phone.
+- **Trash popup** after saving: "Move the original to the trash" (default off, the last answer is remembered under
+  `fork.video_edit.trash_original`). Synced originals go to both trashes (phone and server).
+- Limitations (v1): embedded GPS/creation-time tags inside the file are not copied (the server copy gets date and favorite from
+  the upload fields); inheritance runs right after upload and failures are listed in the popup (no retry queue yet).
+- **Designed for later**: `EditPlan.segments` is a list so mid-video cuts can be added; those will need their own remux because
+  Media3's trim optimization only handles a single clip.
+- Hooks (all `FORK(video-edit)`): `utils/action_button.utils.dart`, `MainActivity.kt`, `android/app/build.gradle`, `libs.versions.toml`.
