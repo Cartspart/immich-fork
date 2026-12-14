@@ -27,7 +27,7 @@ class VideoEditAction extends AssetActionBuilder {
     }
     return ActionItem(
       icon: Icons.content_cut_rounded,
-      label: 'Edit video',
+      label: 'Edit',
       onAction: () async {
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VideoEditorPage(asset: asset)));
       },

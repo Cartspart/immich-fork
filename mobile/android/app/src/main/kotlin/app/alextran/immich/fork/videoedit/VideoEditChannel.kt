@@ -56,6 +56,7 @@ object VideoEditChannel {
     when (call.method) {
       "probe" -> async(result) { probe(call.argument<String>("path")!!) }
       "export" -> export(call, result)
+      "frameAt" -> async(result) { frameAt(call.argument<String>("path")!!, (call.argument<Number>("ms") ?: 0).toLong(), (call.argument<Number>("maxSide") ?: 960).toInt()) }
       "cancel" -> { cancel(); result.success(null) }
       "saveToGallery" -> async(result) { saveToGallery(call) }
       else -> result.notImplemented()
@@ -100,6 +101,26 @@ object VideoEditChannel {
     }
   }
 
+  /** Exact frame (closest, not the previous keyframe) as JPEG bytes. */
+  private fun frameAt(path: String, ms: Long, maxSide: Int): ByteArray? {
+    val r = MediaMetadataRetriever()
+    try {
+      r.setDataSource(path)
+      val us = ms * 1000
+      var bmp = r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+      val big = maxOf(bmp.width, bmp.height)
+      if (big > maxSide) {
+        val k = maxSide.toFloat() / big
+        bmp = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true)
+      }
+      val out = java.io.ByteArrayOutputStream()
+      bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+      return out.toByteArray()
+    } finally {
+      r.release()
+    }
+  }
+
   private fun export(call: MethodCall, result: MethodChannel.Result) {
     val input = call.argument<String>("input")!!
     val output = call.argument<String>("output")!!
@@ -108,6 +129,7 @@ object VideoEditChannel {
     val crop = call.argument<List<Double>>("crop") // [l, t, r, b] as 0..1 fractions of the displayed frame
     val bitrate = call.argument<Number>("bitrate")?.toInt()
     val toHevc = call.argument<Boolean>("hevc") == true
+    val expectedBytes = (call.argument<Number>("expectedBytes") ?: 0).toLong()
 
     main.post {
       try {
@@ -156,21 +178,23 @@ object VideoEditChannel {
         }).build()
         transformer = t
         t.start(edited, output)
-        startProgress(t)
+        startProgress(t, File(output), expectedBytes)
       } catch (th: Throwable) {
         result.error("export_failed", th.message ?: th.javaClass.simpleName, null)
       }
     }
   }
 
-  private fun startProgress(t: Transformer) {
+  private fun startProgress(t: Transformer, out: File, expectedBytes: Long) {
     val holder = ProgressHolder()
     val tick = object : Runnable {
       override fun run() {
         if (transformer !== t) return
-        if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-          channel.invokeMethod("progress", holder.progress)
-        }
+        // Media3's own figure when it has one; otherwise (some trim and optimized paths report none) how much of the
+        // expected output size has been written so far.
+        var pct = if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress else 0
+        if (pct <= 0 && expectedBytes > 0) pct = minOf(99L, out.length() * 100 / expectedBytes).toInt()
+        if (pct > 0) channel.invokeMethod("progress", pct)
         main.postDelayed(this, 300)
       }
     }

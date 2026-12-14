@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/asset/remote_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/fork/backup_exclusions/data/backup_exclusion_service.dart';
@@ -17,6 +18,7 @@ import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/storage.provider.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/api.service.dart';
+import 'package:immich_mobile/utils/option.dart';
 import 'package:immich_mobile/utils/image_url_builder.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:logging/logging.dart';
@@ -116,6 +118,7 @@ class VideoEditService {
         crop: plan.crop,
         bitrate: bitrate,
         hevc: plan.toHevc,
+        expectedBytes: VideoEditLogic.estimateBytes(plan, info),
         onProgress: onProgress,
       );
       if (plan.toHevc && result.mime != null && result.mime != 'video/hevc') {
@@ -224,8 +227,16 @@ class VideoEditService {
     } catch (e) {
       _log.warning('Adding the copy to albums failed', e);
     }
-    if (original is RemoteAsset && original.isTrashed) {
-      await assets.trash([newId]);
+    if (original is RemoteAsset) {
+      // A copy of a private (or archived) video stays private (or archived).
+      if (original.visibility != AssetVisibility.timeline) {
+        try {
+          await assets.update([newId], visibility: Option.some(original.visibility));
+        } catch (e) {
+          _log.warning('Copying the visibility failed', e);
+        }
+      }
+      if (original.isTrashed) await assets.trash([newId]);
     }
   }
 

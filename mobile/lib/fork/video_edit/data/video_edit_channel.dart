@@ -39,6 +39,7 @@ class VideoEditChannel {
     CropRect? crop,
     int? bitrate,
     bool hevc = false,
+    int? expectedBytes,
     void Function(double progress)? onProgress,
   }) async {
     _wire();
@@ -52,12 +53,17 @@ class VideoEditChannel {
         'crop': crop == null || crop.isFull ? null : crop.toList(),
         'bitrate': bitrate,
         'hevc': hevc,
+        'expectedBytes': expectedBytes,
       });
       return ExportOutcome((m?['sizeBytes'] as num?)?.toInt() ?? 0, m?['mime'] as String?);
     } finally {
       _onProgress = null;
     }
   }
+
+  /// The exact frame at [ms] as JPEG bytes (not the nearest keyframe), for the trim preview.
+  static Future<Uint8List?> frameAt(String path, int ms, {int maxSide = 960}) =>
+      _channel.invokeMethod<Uint8List>('frameAt', {'path': path, 'ms': ms, 'maxSide': maxSide});
 
   static Future<void> cancel() => _channel.invokeMethod<void>('cancel');
 

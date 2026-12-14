@@ -551,7 +551,7 @@ commit messages or CI output. Use `100.64.0.5`, `192.168.1.10`, `box.tail1234.ts
 ## Feature: video-edit (trim the ends and crop a video, without bloating it)
 
 Code: `mobile/lib/fork/video_edit/` (Dart) and `mobile/android/app/src/main/kotlin/app/alextran/immich/fork/videoedit/VideoEditChannel.kt`
-(native export, Media3 Transformer 1.10.0). Entry: "Edit video" in the viewer's three-dot menu (Android, one video).
+(native export, Media3 Transformer 1.10.0). Entry: an "Edit" button in the viewer's bottom bar for videos, right after Share (also in the private view, not in the trash).
 
 - **Trim only** copies the compressed video (no re-encode, no quality loss); Media3 re-encodes at most the first partial GOP.
 - **Crop** needs a re-encode: same codec (or HEVC if the switch is on, shown for H.264 sources only, off by default), bitrate =
@@ -570,4 +570,8 @@ Code: `mobile/lib/fork/video_edit/` (Dart) and `mobile/android/app/src/main/kotl
   the upload fields); inheritance runs right after upload and failures are listed in the popup (no retry queue yet).
 - **Designed for later**: `EditPlan.segments` is a list so mid-video cuts can be added; those will need their own remux because
   Media3's trim optimization only handles a single clip.
-- Hooks (all `FORK(video-edit)`): `utils/action_button.utils.dart`, `MainActivity.kt`, `android/app/build.gradle`, `libs.versions.toml`.
+- Editor: fixed controls at the bottom (trim slider, aspect presets, HEVC switch for H.264), a draggable crop frame (edges, corners,
+  or the whole frame) over the preview with a buffer so it can reach the picture's edge, exact-frame preview while dragging the trim
+  handles (`frameAt`, MediaMetadataRetriever), and a translucent old -> new size badge. Save progress falls back to output size vs
+  estimate when Media3 reports none. Private/archived originals give private/archived copies.
+- Hooks (all `FORK(video-edit)`): `presentation/widgets/asset_viewer/bottom_bar.widget.dart`, `MainActivity.kt`, `android/app/build.gradle`, `libs.versions.toml`.

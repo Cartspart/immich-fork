@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/fork/video_edit/video_edit.action.dart'; // FORK(video-edit)
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
 import 'package:immich_mobile/presentation/actions/delete.action.dart';
@@ -52,6 +53,8 @@ class ViewerBottomBar extends ConsumerWidget {
 
     final actions = <Widget>[
       ..._actionColumnButtons(context, ref, const [RestoreAction(source: .viewer), ShareAction(source: .viewer)]),
+      // FORK(video-edit): between Share and Add to; also in the private view, not in the trash
+      if (!isInTrash) ..._actionColumnButtons(context, ref, const [VideoEditAction(source: .viewer)]),
 
       if (!isInLockedView) ...[
         if (!isInTrash) ...[
