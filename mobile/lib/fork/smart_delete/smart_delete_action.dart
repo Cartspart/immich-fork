@@ -7,6 +7,7 @@ import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/fork/common/fork_settings_store.dart';
 import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
+import 'package:immich_mobile/fork/smart_delete/trash_toast.dart';
 import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart';
 import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_prefs.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
@@ -183,6 +184,7 @@ Future<void> _run(
   BaseAsset? focusAsset,
 }) async {
   final router = ref.read(appRouterProvider);
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
   final trashSort = ref.read(timelineViewPrefsProvider).valueOrNull?.forSurface(TimelineViewSurface.trash).sort;
   final assetService = ref.read(assetServiceProvider);
   final toast = ref.read(toastServiceProvider);
@@ -234,19 +236,31 @@ Future<void> _run(
     } else {
       message = context.t.cleanup_deleted_assets(count: deviceCount);
     }
-    toast.success(
-      message,
-      toast: trashServer.isEmpty
-          ? null
-          : ToastOption(
-              onUndo: () async {
-                await assetService.restoreTrash(trashServer);
-                unawaited(photoState.reconcile());
-              },
-              // Tapping the message opens the trash at the photo just deleted; back returns to where you were.
-              onTap: () => unawaited(router.push(TrashRoute(focusDate: _trashFocusDate(focusAsset, trashSort)))),
-            ),
-    );
+    Future<void> undo() async {
+      await assetService.restoreTrash(trashServer);
+      unawaited(photoState.reconcile());
+    }
+
+    // Tapping the message opens the trash at the photo just deleted; back returns to where you were.
+    void openTrash() => unawaited(router.push(TrashRoute(focusDate: _trashFocusDate(focusAsset, trashSort))));
+    final linkWord = context.t.trash;
+
+    if (trashServer.isNotEmpty && source == ActionSource.viewer && overlay != null) {
+      // In the viewer the usual snackbar would cover the thumbnails of a stack, so this one sits lower.
+      TrashToast.show(
+        overlay,
+        message: message,
+        linkWord: linkWord,
+        undoLabel: context.t.undo,
+        onOpenTrash: openTrash,
+        onUndo: undo,
+      );
+    } else {
+      toast.success(
+        message,
+        toast: trashServer.isEmpty ? null : ToastOption(onUndo: undo, onTap: openTrash, linkWord: linkWord),
+      );
+    }
     ref.read(clearSelectionProvider(source))();
   } catch (error, stack) {
     handleError(error, stack: stack, description: "Failed to delete assets");

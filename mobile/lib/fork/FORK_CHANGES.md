@@ -601,3 +601,7 @@ after they are saved or uploaded. Hooks: `providers/app_life_cycle.provider.dart
   the trash is sorted by date trashed/modified; no scrolling in size order). Back returns to the previous screen.
   Hooks (FORK(trash-toast)): `packages/ui/lib/src/snackbar.dart` (`onTap`), `services/toast.service.dart` (`ToastOption.onTap`),
   `presentation/widgets/timeline/timeline.widget.dart` (`initialScrollDate`), `presentation/pages/trash.page.dart` (`focusDate`).
+
+- **Trash message position / look:** in the photo viewer the "Moved to trash" message is drawn by `smart_delete/trash_toast.dart`
+  (over the bottom bar, so it no longer covers the thumbnails of a stack) with Undo and the word "trash" underlined; elsewhere the
+  normal snackbar is used, also with the word underlined (`ToastOption.linkWord`, FORK(trash-toast) in `snackbar.dart`).

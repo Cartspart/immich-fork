@@ -23,6 +23,7 @@ class SnackbarManager {
     Duration? duration,
     SnackbarAction? action,
     VoidCallback? onTap, // FORK(trash-toast): tapping the message itself (not only the action button)
+    String? linkWord, // FORK(trash-toast): the word of the message shown underlined (it can be tapped)
   }) {
     final messenger = scaffoldMessengerKey.currentState;
     final context = scaffoldMessengerKey.currentContext;
@@ -32,7 +33,7 @@ class SnackbarManager {
 
     duration ??= const .new(seconds: 4);
     messenger.hideCurrentSnackBar();
-    return messenger.showSnackBar(_build(context, message, type, duration, action, onTap));
+    return messenger.showSnackBar(_build(context, message, type, duration, action, onTap, linkWord));
   }
 
   SnackBar _build(
@@ -42,6 +43,7 @@ class SnackbarManager {
     Duration duration,
     SnackbarAction? action,
     VoidCallback? onTap,
+    String? linkWord,
   ) {
     final theme = Theme.of(context);
     final colors = theme.extension<ImmichColors>() ?? ImmichColors.harmonized(theme.colorScheme);
@@ -75,8 +77,8 @@ class SnackbarManager {
           Icon(icon, color: foreground, size: ImmichIconSize.sm),
           const SizedBox(width: ImmichSpacing.md),
           Expanded(
-            child: Text(
-              message,
+            child: Text.rich(
+              _withLink(message, linkWord),
               maxLines: 2,
               overflow: .ellipsis,
               style: .new(color: foreground, fontWeight: .w600, fontSize: ImmichTextSize.body),
@@ -86,6 +88,24 @@ class SnackbarManager {
       ),
       ),
       action: snackAction,
+    );
+  }
+
+  // FORK(trash-toast): the first occurrence of [word] (any case) underlined
+  TextSpan _withLink(String message, String? word) {
+    final i = word == null || word.isEmpty ? -1 : message.toLowerCase().indexOf(word.toLowerCase());
+    if (i < 0) {
+      return TextSpan(text: message);
+    }
+    return TextSpan(
+      children: [
+        TextSpan(text: message.substring(0, i)),
+        TextSpan(
+          text: message.substring(i, i + word!.length),
+          style: const TextStyle(decoration: TextDecoration.underline),
+        ),
+        TextSpan(text: message.substring(i + word.length)),
+      ],
     );
   }
 
@@ -109,21 +129,24 @@ class SnackbarManager {
     Duration? duration,
     SnackbarAction? action,
     VoidCallback? onTap, // FORK(trash-toast)
-  }) => show(message, .info, duration: duration, action: action, onTap: onTap);
+    String? linkWord,
+  }) => show(message, .info, duration: duration, action: action, onTap: onTap, linkWord: linkWord);
 
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? success(
     String message, {
     Duration? duration,
     SnackbarAction? action,
     VoidCallback? onTap, // FORK(trash-toast)
-  }) => show(message, .success, duration: duration, action: action, onTap: onTap);
+    String? linkWord,
+  }) => show(message, .success, duration: duration, action: action, onTap: onTap, linkWord: linkWord);
 
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? error(
     String message, {
     Duration? duration,
     SnackbarAction? action,
     VoidCallback? onTap, // FORK(trash-toast)
-  }) => show(message, .error, duration: duration, action: action, onTap: onTap);
+    String? linkWord,
+  }) => show(message, .error, duration: duration, action: action, onTap: onTap, linkWord: linkWord);
 }
 
 const snackbar = SnackbarManager();

@@ -9,18 +9,21 @@ class ToastOption {
   /// FORK(trash-toast): runs when the message itself is tapped.
   final void Function()? onTap;
 
-  const ToastOption({this.timeout, this.onUndo, this.onTap});
+  /// FORK(trash-toast): the word of the message to underline (the tappable part).
+  final String? linkWord;
+
+  const ToastOption({this.timeout, this.onUndo, this.onTap, this.linkWord});
 }
 
 class ToastService {
   const ToastService();
 
   FutureOr<void> success(String message, {ToastOption? toast}) {
-    snackbar.success(message, duration: toast?.timeout, action: toast?.action, onTap: toast?.onTap);
+    snackbar.success(message, duration: toast?.timeout, action: toast?.action, onTap: toast?.onTap, linkWord: toast?.linkWord);
   }
 
   FutureOr<void> error(String message, {ToastOption? toast}) {
-    snackbar.error(message, duration: toast?.timeout, action: toast?.action, onTap: toast?.onTap);
+    snackbar.error(message, duration: toast?.timeout, action: toast?.action, onTap: toast?.onTap, linkWord: toast?.linkWord);
   }
 }
 
