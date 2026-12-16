@@ -620,6 +620,8 @@ which lists Immich's duplicate groups (`GET /duplicates`) one by one.
 - Hooks: `widgets/settings/free_up_space_settings.dart` (`FORK(duplicates)`). The page is pushed with a plain
   `MaterialPageRoute`, so no generated route is needed. Server calls use the app's authenticated client; no server changes.
 
-### trash toast: small and click-through
-The viewer's "Moved to trash" message (`fork/smart_delete/trash_toast.dart`) is now a small centred pill. Only the underlined
-word "trash" and Undo react to taps; the rest of the pill lets taps through, so the next photo's buttons stay usable at once.
+### trash message: bar everywhere, pill only in the duplicates screen
+The "Moved to trash" message is Immich's usual bar everywhere (in the photo viewer it is drawn lower, by
+`fork/smart_delete/trash_toast.dart`, so stack thumbnails stay tappable; tap it to open the Trash). The duplicates screen alone
+uses a small click-through pill (`fork/duplicates/widgets/duplicate_pill.dart`): at the top, fading in and out, with Undo and a
+tappable "trash"; the rest of it lets taps through.

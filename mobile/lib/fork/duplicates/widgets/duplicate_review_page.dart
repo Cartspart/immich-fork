@@ -5,7 +5,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart' show TimelineOrigin;
 import 'package:immich_mobile/fork/diagnostics/fork_diagnostics.dart';
-import 'package:immich_mobile/fork/smart_delete/trash_toast.dart';
+import 'package:immich_mobile/fork/duplicates/widgets/duplicate_pill.dart';
 import 'package:immich_mobile/fork/duplicates/data/duplicate_service.dart';
 import 'package:immich_mobile/fork/duplicates/logic/duplicate_logic.dart';
 import 'package:immich_mobile/fork/duplicates/model/duplicate_models.dart';
@@ -196,7 +196,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
       if (trashIds.isNotEmpty) {
         // The same small click-through pill as in the viewer, with Undo and a tappable "trash".
         final router = ref.read(appRouterProvider);
-        TrashToast.show(
+        DuplicatePill.show(
           Overlay.of(context),
           message: 'Moved ${trashIds.length} to trash',
           linkWord: 'trash',
