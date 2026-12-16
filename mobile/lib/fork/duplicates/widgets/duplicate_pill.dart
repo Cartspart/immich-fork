@@ -140,7 +140,16 @@ class _TrashPillState extends State<_TrashPill> {
           builder: (context, on, child) => AnimatedOpacity(opacity: on ? 1 : 0, duration: widget.fade, child: child),
           child: Material(
           type: MaterialType.transparency,
-          child: Stack(
+          // Swipe the pill sideways or up to put it away. Translucent: a plain tap still reaches what is underneath.
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragEnd: (d) {
+              if ((d.primaryVelocity ?? 0).abs() > 150) DuplicatePill.dismiss();
+            },
+            onVerticalDragEnd: (d) {
+              if ((d.primaryVelocity ?? 0) < -150) DuplicatePill.dismiss();
+            },
+            child: Stack(
             children: [
               Positioned.fill(
                 child: IgnorePointer(
@@ -178,6 +187,7 @@ class _TrashPillState extends State<_TrashPill> {
                 ),
               ),
             ],
+          ),
           ),
           ),
         ),
