@@ -5,6 +5,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/fork/video_edit/widgets/video_editor_page.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
+import 'package:immich_mobile/providers/asset_viewer/video_player_provider.dart';
 
 /// The single video the action applies to, or null (image, several selected, no asset, not Android).
 final _stateProvider = Provider.family.autoDispose<BaseAsset?, ActionSource>((ref, source) {
@@ -29,6 +30,8 @@ class VideoEditAction extends AssetActionBuilder {
       icon: Icons.content_cut_rounded,
       label: 'Edit',
       onAction: () async {
+        // Stop the video that may be playing in the gallery; the editor has its own player.
+        await ref.read(videoPlayerProvider(asset.id).notifier).pause();
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VideoEditorPage(asset: asset)));
       },
     );
