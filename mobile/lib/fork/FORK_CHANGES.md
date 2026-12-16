@@ -605,3 +605,17 @@ after they are saved or uploaded. Hooks: `providers/app_life_cycle.provider.dart
 - **Trash message position / look:** in the photo viewer the "Moved to trash" message is drawn by `smart_delete/trash_toast.dart`
   (over the bottom bar, so it no longer covers the thumbnails of a stack) with Undo and the word "trash" underlined; elsewhere the
   normal snackbar is used, also with the word underlined (`ToastOption.linkWord`, FORK(trash-toast) in `snackbar.dart`).
+
+## duplicates: review the server's duplicate groups
+
+Settings > Free up space has a "Review duplicates" card. It opens `fork/duplicates/widgets/duplicate_review_page.dart`,
+which lists Immich's duplicate groups (`GET /duplicates`) one by one.
+
+- Two photos are shown at once (side by side or stacked, toggle in the app bar), each with name, date, size, pixel size,
+  camera and a Keep / Delete switch. Pinch or double tap to zoom; the link button ties both zooms together.
+- Groups with more than two photos get a thumbnail strip; tap one to swap it into the left or right slot.
+- The expand icon opens the normal Immich viewer for that photo (favourite, share, trash and every other action).
+- "Apply & next" trashes the photos marked Delete (restorable from Trash) and dismisses the group
+  (`DELETE /duplicates/{id}`). Keeping both just dismisses the group. Deleting all asks for confirmation.
+- Hooks: `widgets/settings/free_up_space_settings.dart` (`FORK(duplicates)`). The page is pushed with a plain
+  `MaterialPageRoute`, so no generated route is needed. Server calls use the app's authenticated client; no server changes.
