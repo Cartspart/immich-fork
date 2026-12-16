@@ -160,6 +160,20 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     if (_group != null) _enterGroup();
   }
 
+  /// Undo: the group goes back where it was (same position, same choices) so the arrows reach it again.
+  void _reinstate(DupGroup g, int at, Map<String, DupChoice> choices) {
+    if (!mounted || _groups.any((x) => x.duplicateId == g.duplicateId)) return;
+    final pos = at.clamp(0, _groups.length);
+    setState(() {
+      _groups = [..._groups]..insert(pos, g);
+      _choices[g.duplicateId] = Map.of(choices);
+      _index = pos;
+      if (_handled > 0) _handled--;
+    });
+    _enterGroup();
+    ForkDiagnostics.event('duplicates', 'undo: group restored');
+  }
+
   Future<void> _apply() async {
     final g = _group;
     if (g == null || _busy) return;
@@ -179,6 +193,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
       );
       if (ok != true) return;
     }
+    final removedAt = _index;
     setState(() => _busy = true);
     try {
       final assetService = ref.read(assetServiceProvider);
@@ -202,7 +217,10 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
           linkWord: 'trash',
           undoLabel: 'Undo',
           onOpenTrash: () => unawaited(router.push(TrashRoute())),
-          onUndo: () => assetService.restoreTrash(trashIds),
+          onUndo: () async {
+            await assetService.restoreTrash(trashIds);
+            _reinstate(g, removedAt, choices);
+          },
         );
       }
     } catch (e) {

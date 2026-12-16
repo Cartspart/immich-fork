@@ -132,7 +132,7 @@ class _TrashPillState extends State<_TrashPill> {
     return Positioned(
       left: 0,
       right: 0,
-      top: media.padding.top + kToolbarHeight + 8,
+      top: media.padding.top + 6, // over the app bar, clear of the "Group x of N" line
       child: Align(
         alignment: Alignment.topCenter,
         child: ValueListenableBuilder<bool>(
