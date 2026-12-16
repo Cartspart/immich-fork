@@ -5,6 +5,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart' show TimelineOrigin;
 import 'package:immich_mobile/fork/diagnostics/fork_diagnostics.dart';
+import 'package:immich_mobile/fork/smart_delete/trash_toast.dart';
 import 'package:immich_mobile/fork/duplicates/data/duplicate_service.dart';
 import 'package:immich_mobile/fork/duplicates/logic/duplicate_logic.dart';
 import 'package:immich_mobile/fork/duplicates/model/duplicate_models.dart';
@@ -180,7 +181,8 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     }
     setState(() => _busy = true);
     try {
-      if (trashIds.isNotEmpty) await ref.read(assetServiceProvider).trash(trashIds);
+      final assetService = ref.read(assetServiceProvider);
+      if (trashIds.isNotEmpty) await assetService.trash(trashIds);
       await _service.dismiss(g.duplicateId);
       if (!mounted) return;
       ForkDiagnostics.event('duplicates', 'resolved group, trashed ${trashIds.length}');
@@ -192,8 +194,15 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
       });
       if (_group != null) _enterGroup();
       if (trashIds.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Moved ${trashIds.length} to trash'), duration: const Duration(seconds: 2)),
+        // The same small click-through pill as in the viewer, with Undo and a tappable "trash".
+        final router = ref.read(appRouterProvider);
+        TrashToast.show(
+          Overlay.of(context),
+          message: 'Moved ${trashIds.length} to trash',
+          linkWord: 'trash',
+          undoLabel: 'Undo',
+          onOpenTrash: () => unawaited(router.push(TrashRoute())),
+          onUndo: () => assetService.restoreTrash(trashIds),
         );
       }
     } catch (e) {
