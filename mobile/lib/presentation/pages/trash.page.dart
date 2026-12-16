@@ -19,7 +19,11 @@ import 'package:immich_mobile/widgets/common/immich_toast.dart';
 
 @RoutePage()
 class TrashPage extends StatelessWidget {
-  const TrashPage({super.key});
+  /// FORK(trash-toast): the day (as in the photo's date taken) of the photo just trashed, set when this page is opened
+  /// from the "Moved to trash" message, so the grid scrolls to it.
+  final DateTime? focusDate;
+
+  const TrashPage({super.key, this.focusDate});
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +41,7 @@ class TrashPage extends StatelessWidget {
         }),
       ],
       child: Timeline(
+        initialScrollDate: focusDate, // FORK(trash-toast)
         appBar: SliverAppBar(
           title: Text(context.t.trash),
           floating: true,

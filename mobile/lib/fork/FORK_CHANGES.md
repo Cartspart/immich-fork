@@ -589,3 +589,15 @@ A server-only video is downloaded to the app cache (`fork_video_edit`) as `src_<
 for 5 minutes after the editor closes, so editing the same video again reuses it; a timer then removes everything older than that,
 and every app start clears the folder completely. Nothing is removed while an editor is open. Exported copies are deleted right
 after they are saved or uploaded. Hooks: `providers/app_life_cycle.provider.dart` (FORK(video-edit)).
+
+## Round: per-album resume, whole-stack delete, tap the trash toast
+
+- **Album sorter "Where you left off" is per album** (and per order): saved under `<albumId or all>|<order>` in
+  `fork.album_sorter` prefs (`AlbumSorterPrefs.resumeKey/resumeFor`). A point saved by an older version counts for "All photos" only.
+- **Stacks:** long-pressing the trash button on a stacked photo opens a sheet with "This photo" / "Whole stack (N)". For photos on
+  both the server and the phone the usual choice follows (server and device / server only / device only); a stack of server-only
+  photos just offers "Move to trash". A tap still deletes only the photo you are looking at. (`smart_delete_action.dart`.)
+- **Trash toast is tappable:** tapping "Moved to trash" opens the Trash scrolled to the photo's day (by date taken, or today when
+  the trash is sorted by date trashed/modified; no scrolling in size order). Back returns to the previous screen.
+  Hooks (FORK(trash-toast)): `packages/ui/lib/src/snackbar.dart` (`onTap`), `services/toast.service.dart` (`ToastOption.onTap`),
+  `presentation/widgets/timeline/timeline.widget.dart` (`initialScrollDate`), `presentation/pages/trash.page.dart` (`focusDate`).

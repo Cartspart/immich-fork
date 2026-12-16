@@ -51,7 +51,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
     }
     setState(() {
       _prefs = prefs;
-      _mode = prefs.resume.containsKey(prefs.field.name) ? _StartMode.resume : _StartMode.beginning;
+      _mode = prefs.resumeFor(null, prefs.field) != null ? _StartMode.resume : _StartMode.beginning;
       _albums = ops.ownAlbums();
       _loaded = true;
     });
@@ -65,7 +65,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
     onlyUnsorted: _prefs.onlyUnsorted,
   );
 
-  int? get _resumeMs => _prefs.resume[_prefs.field.name];
+  int? get _resumeMs => _prefs.resumeFor(_useAlbum ? _albumId : null, _prefs.field);
 
   /// Changing the order changes which saved "continue" point applies.
   void _resetStart() {
@@ -217,7 +217,7 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
                 ),
                 if (_resumeMs != null)
                   _StartOption(
-                    title: 'Where you left off',
+                    title: _useAlbum ? 'Where you left off in this album' : 'Where you left off',
                     subtitle: 'After ${DateFormat.yMMMd().add_jm().format(DateTime.fromMillisecondsSinceEpoch(_resumeMs!))}',
                     selected: _mode == _StartMode.resume,
                     onTap: () => setState(() => _mode = _StartMode.resume),

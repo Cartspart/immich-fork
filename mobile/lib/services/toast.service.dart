@@ -6,18 +6,21 @@ class ToastOption {
   final Duration? timeout;
   final FutureOr<void> Function()? onUndo;
 
-  const ToastOption({this.timeout, this.onUndo});
+  /// FORK(trash-toast): runs when the message itself is tapped.
+  final void Function()? onTap;
+
+  const ToastOption({this.timeout, this.onUndo, this.onTap});
 }
 
 class ToastService {
   const ToastService();
 
   FutureOr<void> success(String message, {ToastOption? toast}) {
-    snackbar.success(message, duration: toast?.timeout, action: toast?.action);
+    snackbar.success(message, duration: toast?.timeout, action: toast?.action, onTap: toast?.onTap);
   }
 
   FutureOr<void> error(String message, {ToastOption? toast}) {
-    snackbar.error(message, duration: toast?.timeout, action: toast?.action);
+    snackbar.error(message, duration: toast?.timeout, action: toast?.action, onTap: toast?.onTap);
   }
 }
 

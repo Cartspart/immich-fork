@@ -7,6 +7,9 @@ import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/fork/common/fork_settings_store.dart';
 import 'package:immich_mobile/fork/photo_state/data/photo_state_service.dart';
+import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart';
+import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_prefs.provider.dart';
+import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/fork/photo_state/logic/photo_state_logic.dart';
 import 'package:immich_mobile/fork/photo_state/model/photo_state_models.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
@@ -108,7 +111,13 @@ ActionItem? forkSmartDeleteItem(
     return null;
   }
 
-  Future<void> run(DualDeleteMode mode) => _run(context, ref, source, selection, mode, cleanupLocal);
+  Future<void> run(DualDeleteMode mode) => _run(context, ref, source, selection, mode, cleanupLocal, focusAsset: ref.read(assetsActionProvider(source)).firstOrNull);
+
+  // A single stacked photo (the viewer): a long press can delete the whole stack.
+  final viewed = ref.watch(assetsActionProvider(source)).toList(growable: false);
+  final stacked = viewed.length == 1 && viewed.first is RemoteAsset && (viewed.first as RemoteAsset).stackId != null
+      ? viewed.first as RemoteAsset
+      : null;
 
   // The icon shows what a tap will do: photos on both follow the remembered choice.
   final remembered = ref.watch(_dualModeProvider).valueOrNull ?? DualDeleteMode.both;
@@ -121,20 +130,45 @@ ActionItem? forkSmartDeleteItem(
     iconWidget: _DeleteIcon(server: showServer, device: showDevice),
     label: label,
     onAction: () async => run(await SmartDeleteStore(ref.read(driftProvider)).load()),
-    onSecondaryAction: selection.both.isEmpty
+    onSecondaryAction: (selection.both.isEmpty && stacked == null)
         ? null
         : () async {
             final store = SmartDeleteStore(ref.read(driftProvider));
-            final chosen = await showModalBottomSheet<DualDeleteMode>(
-              context: context,
-              builder: (_) => _ModeSheet(current: DualDeleteMode.both, loadCurrent: store.load),
-            );
-            if (chosen == null) {
+            // For a stacked photo the sheet also offers deleting every photo of the stack.
+            SmartSelection? wholeStack;
+            var stackCount = 0;
+            if (stacked != null) {
+              try {
+                final stack = await ref.read(assetServiceProvider).getStack(stacked);
+                stackCount = stack.length;
+                if (stack.length > 1) {
+                  wholeStack = _selectionOf(stack, ref.read(authUserProvider).id);
+                }
+              } catch (_) {
+                // Without the stack the sheet just offers the current photo.
+              }
+            }
+            if (!context.mounted) {
               return;
             }
-            await store.save(chosen);
-            ref.invalidate(_dualModeProvider);
-            await run(chosen);
+            final choice = await showModalBottomSheet<_DeleteChoice>(
+              context: context,
+              builder: (_) => _DeleteSheet(
+                single: selection,
+                stack: wholeStack,
+                stackCount: stackCount,
+                loadCurrent: store.load,
+              ),
+            );
+            if (choice == null) {
+              return;
+            }
+            final target = choice.wholeStack && wholeStack != null ? wholeStack : selection;
+            if (target.both.isNotEmpty) {
+              await store.save(choice.mode);
+              ref.invalidate(_dualModeProvider);
+            }
+            await _run(context, ref, source, target, choice.mode, cleanupLocal, focusAsset: viewed.firstOrNull);
           },
   );
 }
@@ -145,8 +179,11 @@ Future<void> _run(
   ActionSource source,
   SmartSelection selection,
   DualDeleteMode mode,
-  Future<int> Function(BuildContext, WidgetRef, List<String>, {bool isLocalOnly}) cleanupLocal,
-) async {
+  Future<int> Function(BuildContext, WidgetRef, List<String>, {bool isLocalOnly}) cleanupLocal, {
+  BaseAsset? focusAsset,
+}) async {
+  final router = ref.read(appRouterProvider);
+  final trashSort = ref.read(timelineViewPrefsProvider).valueOrNull?.forSurface(TimelineViewSurface.trash).sort;
   final assetService = ref.read(assetServiceProvider);
   final toast = ref.read(toastServiceProvider);
   final photoState = ref.read(photoStateServiceProvider);
@@ -199,16 +236,33 @@ Future<void> _run(
     }
     toast.success(
       message,
-      toast: trashServer.isEmpty ? null : ToastOption(
+      toast: trashServer.isEmpty
+          ? null
+          : ToastOption(
               onUndo: () async {
                 await assetService.restoreTrash(trashServer);
                 unawaited(photoState.reconcile());
               },
+              // Tapping the message opens the trash at the photo just deleted; back returns to where you were.
+              onTap: () => unawaited(router.push(TrashRoute(focusDate: _trashFocusDate(focusAsset, trashSort)))),
             ),
     );
     ref.read(clearSelectionProvider(source))();
   } catch (error, stack) {
     handleError(error, stack: stack, description: "Failed to delete assets");
+  }
+}
+
+/// The day to scroll the trash to for [asset], which depends on how the trash is sorted: by date taken it sits on the
+/// photo's own day, by date trashed or modified it is among today's. (By size there are no days: no scrolling.)
+DateTime? _trashFocusDate(BaseAsset? asset, TimelineSortField? sort) {
+  switch (sort?.field ?? TimelineSortField.taken) {
+    case TimelineSortField.trashed || TimelineSortField.modified:
+      return DateTime.now();
+    case TimelineSortField.size:
+      return null;
+    default:
+      return asset?.createdAt.toLocal();
   }
 }
 
@@ -248,18 +302,31 @@ class _DeleteIcon extends StatelessWidget {
   }
 }
 
-class _ModeSheet extends StatefulWidget {
-  final DualDeleteMode current;
-  final Future<DualDeleteMode> Function() loadCurrent;
+/// What the long-press sheet returns.
+class _DeleteChoice {
+  final bool wholeStack;
+  final DualDeleteMode mode;
 
-  const _ModeSheet({required this.current, required this.loadCurrent});
-
-  @override
-  State<_ModeSheet> createState() => _ModeSheetState();
+  const _DeleteChoice({required this.wholeStack, required this.mode});
 }
 
-class _ModeSheetState extends State<_ModeSheet> {
-  late DualDeleteMode _current = widget.current;
+/// Long-press sheet: for a stacked photo first whether to delete just this photo or the whole stack, then (for photos on
+/// both the server and this phone) where to delete from.
+class _DeleteSheet extends StatefulWidget {
+  final SmartSelection single;
+  final SmartSelection? stack;
+  final int stackCount;
+  final Future<DualDeleteMode> Function() loadCurrent;
+
+  const _DeleteSheet({required this.single, required this.stack, required this.stackCount, required this.loadCurrent});
+
+  @override
+  State<_DeleteSheet> createState() => _DeleteSheetState();
+}
+
+class _DeleteSheetState extends State<_DeleteSheet> {
+  DualDeleteMode _current = DualDeleteMode.both;
+  bool _wholeStack = false;
 
   @override
   void initState() {
@@ -271,31 +338,66 @@ class _ModeSheetState extends State<_ModeSheet> {
     }));
   }
 
+  SmartSelection get _active => _wholeStack && widget.stack != null ? widget.stack! : widget.single;
+
+  int get _count => _active.serverIds.length + _active.deviceOnly.length + _active.both.length;
+
   @override
   Widget build(BuildContext context) {
+    void choose(DualDeleteMode mode) => Navigator.of(context).pop(_DeleteChoice(wholeStack: _wholeStack, mode: mode));
+
     Widget option(DualDeleteMode mode, IconData icon, String title, String subtitle) => ListTile(
       leading: Icon(icon),
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: _current == mode ? const Icon(Icons.check_rounded) : null,
-      onTap: () => Navigator.of(context).pop(mode),
+      onTap: () => choose(mode),
     );
+    final stackInfo = widget.stack;
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text('Delete photos that are on the server and this phone', style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-          option(DualDeleteMode.both, Icons.delete_sweep_outlined, 'From server and device', 'Both copies go to their trash'),
-          option(
-            DualDeleteMode.serverOnly,
-            Icons.cloud_off_outlined,
-            'From server only',
-            'Keeps the phone copy; it waits in the server trash',
-          ),
-          option(DualDeleteMode.deviceOnly, Icons.phonelink_erase_outlined, 'From device only', 'Keeps the copy on the server'),
+          if (stackInfo != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: [
+                  const ButtonSegment(value: false, label: Text('This photo')),
+                  ButtonSegment(value: true, label: Text('Whole stack (${widget.stackCount})')),
+                ],
+                selected: {_wholeStack},
+                onSelectionChanged: (v) => setState(() => _wholeStack = v.first),
+              ),
+            ),
+          if (_active.both.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text(
+                _count == 1
+                    ? 'Delete a photo that is on the server and this phone'
+                    : 'Delete $_count photos; those on the server and this phone:',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            option(DualDeleteMode.both, Icons.delete_sweep_outlined, 'From server and device', 'Both copies go to their trash'),
+            option(
+              DualDeleteMode.serverOnly,
+              Icons.cloud_off_outlined,
+              'From server only',
+              'Keeps the phone copy; it waits in the server trash',
+            ),
+            option(DualDeleteMode.deviceOnly, Icons.phonelink_erase_outlined, 'From device only', 'Keeps the copy on the server'),
+          ] else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: FilledButton.icon(
+                onPressed: () => choose(_current),
+                icon: const Icon(Icons.delete_outline),
+                label: Text(_count == 1 ? 'Move to trash' : 'Move $_count photos to trash'),
+              ),
+            ),
           const SizedBox(height: 8),
         ],
       ),

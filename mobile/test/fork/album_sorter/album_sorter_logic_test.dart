@@ -47,6 +47,21 @@ void main() {
       expect(bad.resume, {'added': 5});
     });
 
+    test('resume points are kept per album and order', () {
+      final prefs = AlbumSorterPrefs(
+        resume: {
+          AlbumSorterPrefs.resumeKey('a1', SorterOrderField.taken): 100,
+          AlbumSorterPrefs.resumeKey(null, SorterOrderField.taken): 200,
+          'added': 300, // saved by an older version: counts for all photos only
+        },
+      );
+      expect(prefs.resumeFor('a1', SorterOrderField.taken), 100);
+      expect(prefs.resumeFor('a2', SorterOrderField.taken), isNull);
+      expect(prefs.resumeFor(null, SorterOrderField.taken), 200);
+      expect(prefs.resumeFor(null, SorterOrderField.added), 300);
+      expect(prefs.resumeFor('a1', SorterOrderField.added), isNull);
+    });
+
     test('round trips', () {
       const prefs = AlbumSorterPrefs(field: SorterOrderField.added, ascending: true, albumOrder: ['a', 'b']);
       final back = AlbumSorterPrefs.fromJson(prefs.toJson());

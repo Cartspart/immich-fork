@@ -124,7 +124,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
     try {
       final ms = await ops.timeOf(assetId, widget.config.field);
       if (ms != null) {
-        await ops.saveResume(widget.config.field, widget.config.ascending, ms);
+        await ops.saveResume(widget.config.albumId, widget.config.field, widget.config.ascending, ms);
       }
     } catch (_) {
       // Not being able to remember a position must never get in the way of sorting.

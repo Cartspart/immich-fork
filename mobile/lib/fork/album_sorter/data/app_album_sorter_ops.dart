@@ -78,15 +78,15 @@ class AppAlbumSorterOps implements AlbumSorterOps {
     return rows.isEmpty ? null : rows.first.read<int?>('t');
   }
 
-  /// Remembers [ms] as where to continue for [field], if it is further along than what was saved.
-  Future<void> saveResume(SorterOrderField field, bool ascending, int ms) async {
+  /// Remembers [ms] as where to continue for [albumId] (null: all photos) in [field] order, if it is further along than what was saved.
+  Future<void> saveResume(String? albumId, SorterOrderField field, bool ascending, int ms) async {
     final store = AlbumSorterStore(_db);
     final prefs = await store.load();
-    final old = prefs.resume[field.name];
+    final old = prefs.resumeFor(albumId, field);
     if (old != null && (ascending ? ms <= old : ms >= old)) {
       return;
     }
-    await store.save(prefs.copyWith(resume: {...prefs.resume, field.name: ms}));
+    await store.save(prefs.copyWith(resume: {...prefs.resume, AlbumSorterPrefs.resumeKey(albumId, field): ms}));
   }
 
   @override

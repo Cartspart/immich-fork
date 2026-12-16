@@ -61,9 +61,18 @@ class AlbumSorterPrefs {
   /// Album tiles per row in the sorting grid (3 to 5).
   final int gridColumns;
 
-  /// Per order field (`SorterOrderField.name`): the timestamp (ms since epoch, UTC) of the last photo sorted, so a
-  /// later session can continue after it. A time rather than a photo id, so it still works if that photo is deleted.
+  /// Where to continue, per album and order: key `<albumId or "all">|<order field name>` (see [resumeKey]), value the
+  /// timestamp (ms since epoch, UTC) of the last photo sorted. A time rather than a photo id, so it still works if
+  /// that photo is deleted. Every album (and "all photos") has its own point, because a date reached in one album
+  /// means nothing in another. Older saves used the bare field name; that point is read for "all photos" only.
   final Map<String, int> resume;
+
+  /// Key of the saved point for sorting [albumId] (null: all photos) in [field] order.
+  static String resumeKey(String? albumId, SorterOrderField field) => '${albumId ?? 'all'}|${field.name}';
+
+  /// The saved point for that album and order, or null.
+  int? resumeFor(String? albumId, SorterOrderField field) =>
+      resume[resumeKey(albumId, field)] ?? (albumId == null ? resume[field.name] : null);
 
   /// The start screen's "Only unsorted photos" switch (see [AlbumSorterConfig.onlyUnsorted]).
   final bool onlyUnsorted;

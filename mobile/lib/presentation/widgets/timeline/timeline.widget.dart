@@ -46,8 +46,11 @@ class Timeline extends ConsumerWidget {
     this.readOnly = false,
     this.persistentBottomBar = false,
     this.loadingWidget,
+    this.initialScrollDate, // FORK(trash-toast)
   });
 
+  /// FORK(trash-toast): scroll to this day once the timeline has loaded (the trash opened from the delete toast).
+  final DateTime? initialScrollDate;
   final Widget? topSliverWidget;
   final double? topSliverWidgetHeight;
   final Widget? bottomSliverWidget;
@@ -91,6 +94,7 @@ class Timeline extends ConsumerWidget {
             bottomSheet: bottomSheet,
             withScrubber: withScrubber,
             persistentBottomBar: persistentBottomBar,
+            initialScrollDate: initialScrollDate, // FORK(trash-toast)
             snapToMonth: snapToMonth,
             maxWidth: constraints.maxWidth,
             loadingWidget: loadingWidget,
@@ -124,8 +128,10 @@ class _SliverTimeline extends ConsumerStatefulWidget {
     this.snapToMonth = true,
     this.maxWidth,
     this.loadingWidget,
+    this.initialScrollDate, // FORK(trash-toast)
   });
 
+  final DateTime? initialScrollDate; // FORK(trash-toast)
   final Widget? topSliverWidget;
   final double? topSliverWidgetHeight;
   final Widget? bottomSliverWidget;
@@ -157,7 +163,29 @@ class _SliverTimelineState extends ConsumerState<_SliverTimeline> with WidgetsBi
     _eventSubscription = EventStream.shared.listen(_onEvent);
 
     ref.listenManual(multiSelectProvider.select((s) => s.isEnabled), _onMultiSelectionToggled);
+
+    // FORK(trash-toast): scroll once to the requested day when the first sections are ready.
+    if (widget.initialScrollDate != null) {
+      ref.listenManual(timelineSegmentProvider, (_, next) {
+        if (_didInitialScroll) {
+          return;
+        }
+        next.whenData((segments) {
+          if (segments.isEmpty) {
+            return;
+          }
+          _didInitialScroll = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _scrollController.hasClients) {
+              _scrollToDate(widget.initialScrollDate!);
+            }
+          });
+        });
+      }, fireImmediately: true);
+    }
   }
+
+  bool _didInitialScroll = false; // FORK(trash-toast)
 
   @override
   void didUpdateWidget(covariant _SliverTimeline oldWidget) {
