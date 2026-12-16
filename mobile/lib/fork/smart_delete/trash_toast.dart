@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:immich_ui/immich_ui.dart' show ImmichColors;
 
@@ -51,7 +52,7 @@ class TrashToast {
   }
 }
 
-class _TrashPill extends StatelessWidget {
+class _TrashPill extends StatefulWidget {
   final String message;
   final String linkWord;
   final String undoLabel;
@@ -66,7 +67,22 @@ class _TrashPill extends StatelessWidget {
     required this.onUndo,
   });
 
+  @override
+  State<_TrashPill> createState() => _TrashPillState();
+}
+
+class _TrashPillState extends State<_TrashPill> {
+  late final TapGestureRecognizer _tap = TapGestureRecognizer()..onTap = widget.onOpen;
+
+  @override
+  void dispose() {
+    _tap.dispose();
+    super.dispose();
+  }
+
   TextSpan _span() {
+    final message = widget.message;
+    final linkWord = widget.linkWord;
     final i = message.toLowerCase().indexOf(linkWord.toLowerCase());
     if (i < 0) {
       return TextSpan(text: message);
@@ -77,6 +93,7 @@ class _TrashPill extends StatelessWidget {
         TextSpan(
           text: message.substring(i, i + linkWord.length),
           style: const TextStyle(decoration: TextDecoration.underline),
+          recognizer: _tap,
         ),
         TextSpan(text: message.substring(i + linkWord.length)),
       ],
@@ -88,38 +105,52 @@ class _TrashPill extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.extension<ImmichColors>() ?? ImmichColors.harmonized(theme.colorScheme);
     final media = MediaQuery.of(context);
+    // A small pill that touches never stop at: only the underlined word and Undo react, everything else (including the
+    // pill's own background) lets taps through to the buttons underneath.
     return Positioned(
-      left: 16,
-      right: 16,
-      bottom: media.padding.bottom + 8 + media.viewInsets.bottom,
-      child: Material(
-        color: colors.success,
-        elevation: 6,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-          child: Row(
+      left: 0,
+      right: 0,
+      bottom: media.padding.bottom + 6 + media.viewInsets.bottom,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Stack(
             children: [
-              Icon(Icons.check_circle_rounded, color: colors.onSuccess, size: 20),
-              const SizedBox(width: 12),
-              Expanded(
-                child: InkWell(
-                  onTap: onOpen,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Text.rich(
-                      _span(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: colors.onSuccess, fontWeight: FontWeight.w600, fontSize: 14),
-                    ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(color: colors.success, borderRadius: BorderRadius.circular(16)),
                   ),
                 ),
               ),
-              TextButton(
-                onPressed: onUndo,
-                style: TextButton.styleFrom(foregroundColor: colors.onSuccess),
-                child: Text(undoLabel),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 2, 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IgnorePointer(
+                      child: Icon(Icons.check_circle_rounded, color: colors.onSuccess, size: 14),
+                    ),
+                    const SizedBox(width: 6),
+                    Text.rich(
+                      _span(),
+                      maxLines: 1,
+                      style: TextStyle(color: colors.onSuccess, fontWeight: FontWeight.w600, fontSize: 12),
+                    ),
+                    TextButton(
+                      onPressed: widget.onUndo,
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.onSuccess,
+                        minimumSize: const Size(0, 28),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      child: Text(widget.undoLabel),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

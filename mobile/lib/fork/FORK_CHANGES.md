@@ -619,3 +619,7 @@ which lists Immich's duplicate groups (`GET /duplicates`) one by one.
   (`DELETE /duplicates/{id}`). Keeping both just dismisses the group. Deleting all asks for confirmation.
 - Hooks: `widgets/settings/free_up_space_settings.dart` (`FORK(duplicates)`). The page is pushed with a plain
   `MaterialPageRoute`, so no generated route is needed. Server calls use the app's authenticated client; no server changes.
+
+### trash toast: small and click-through
+The viewer's "Moved to trash" message (`fork/smart_delete/trash_toast.dart`) is now a small centred pill. Only the underlined
+word "trash" and Undo react to taps; the rest of the pill lets taps through, so the next photo's buttons stay usable at once.
