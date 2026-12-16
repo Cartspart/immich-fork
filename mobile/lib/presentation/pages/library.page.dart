@@ -79,7 +79,7 @@ class _ActionButtonGrid extends ConsumerWidget {
                 isTrashEnable
                     ? _ActionButton(
                         icon: Icons.delete_outline_rounded,
-                        onTap: () => context.pushRoute(const TrashRoute()),
+                        onTap: () => context.pushRoute(TrashRoute()),
                         label: context.t.trash,
                       )
                     : const SizedBox.shrink(),
