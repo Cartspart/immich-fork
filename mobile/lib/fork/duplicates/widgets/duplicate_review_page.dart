@@ -48,6 +48,14 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
   final _ctrlA = TransformationController();
   final _ctrlB = TransformationController();
   int _handled = 0;
+  static const _undoWindow = Duration(seconds: 7);
+  // Groups whose photos are trashed but which the server has not been told about yet (Undo still possible).
+  final Map<String, Timer> _pending = {};
+
+  void _flush(String duplicateId) {
+    _pending.remove(duplicateId)?.cancel();
+    unawaited(_service.dismiss(duplicateId).catchError((_) {}));
+  }
 
   @override
   void initState() {
@@ -57,6 +65,9 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
 
   @override
   void dispose() {
+    for (final id in _pending.keys.toList()) {
+      _flush(id); // leaving the screen ends the Undo window
+    }
     _ctrlA.dispose();
     _ctrlB.dispose();
     super.dispose();
@@ -162,6 +173,8 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
 
   /// Undo: the group goes back where it was (same position, same choices) so the arrows reach it again.
   void _reinstate(DupGroup g, int at, Map<String, DupChoice> choices) {
+    // Cancelled before the server was told: the group is still a duplicate group over there.
+    _pending.remove(g.duplicateId)?.cancel();
     if (!mounted || _groups.any((x) => x.duplicateId == g.duplicateId)) return;
     final pos = at.clamp(0, _groups.length);
     setState(() {
@@ -198,7 +211,12 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     try {
       final assetService = ref.read(assetServiceProvider);
       if (trashIds.isNotEmpty) await assetService.trash(trashIds);
-      await _service.dismiss(g.duplicateId);
+      if (trashIds.isEmpty) {
+        await _service.dismiss(g.duplicateId);
+      } else {
+        // The server cannot bring a dismissed group back, so tell it only once the Undo window has passed.
+        _pending[g.duplicateId] = Timer(_undoWindow, () => _flush(g.duplicateId));
+      }
       if (!mounted) return;
       ForkDiagnostics.event('duplicates', 'resolved group, trashed ${trashIds.length}');
       _handled++;

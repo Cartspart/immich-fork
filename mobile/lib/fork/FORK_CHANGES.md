@@ -625,3 +625,7 @@ The "Moved to trash" message is Immich's usual bar everywhere (in the photo view
 `fork/smart_delete/trash_toast.dart`, so stack thumbnails stay tappable; tap it to open the Trash). The duplicates screen alone
 uses a small click-through pill (`fork/duplicates/widgets/duplicate_pill.dart`): at the top, fading in and out, with Undo and a
 tappable "trash"; the rest of it lets taps through.
+
+Duplicates undo: the server has no way to bring a dismissed duplicate group back, so the app trashes the photos at once but only
+dismisses the group about 7 seconds later (or when you leave the screen). Undo within that time restores the photos and
+cancels the dismissal, so the group stays a real duplicate group on the server until you apply it again.
