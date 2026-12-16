@@ -27,6 +27,9 @@ class DuplicateService {
       Uri.parse('$_base/duplicates/$duplicateId'),
       headers: ApiService.getRequestHeaders(),
     );
-    if (res.statusCode >= 300) throw 'The server answered ${res.statusCode}';
+    // 400 / 404: the server no longer has this group (it was dismissed earlier, e.g. before an Undo). Nothing to do.
+    if (res.statusCode >= 300 && res.statusCode != 400 && res.statusCode != 404) {
+      throw 'The server answered ${res.statusCode}';
+    }
   }
 }
