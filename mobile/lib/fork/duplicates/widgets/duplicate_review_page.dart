@@ -213,7 +213,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     final g = _group;
     return Scaffold(
       appBar: AppBar(
-        title: Text(g == null ? 'Review duplicates' : 'Duplicate ${_index + 1} of ${_groups.length}'),
+        title: const Text('Duplicates'),
         actions: [
           if (g != null) ...[
             IconButton(
@@ -270,8 +270,15 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     ];
     return Column(
       children: [
-        if (hint.isNotEmpty)
-          Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(hint, style: Theme.of(context).textTheme.labelMedium)),
+        // The count lives here, not in the app bar, where the buttons used to cut it off.
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(
+            'Group ${_index + 1} of ${_groups.length}${hint.isEmpty ? '' : '  ·  $hint'}',
+            style: Theme.of(context).textTheme.labelLarge,
+            textAlign: TextAlign.center,
+          ),
+        ),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
