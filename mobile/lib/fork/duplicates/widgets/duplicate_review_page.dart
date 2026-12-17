@@ -123,6 +123,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
   }
 
   void _enterGroup() {
+    if (_scroll.hasClients) _scroll.jumpTo(0); // a new group starts scrolled back to the start
     _resetZoom();
   }
 
@@ -341,7 +342,6 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                 final peek = assets.length > 2 ? 36.0 : 0.0;
                 final extent = (total - gap * (assets.length > 2 ? 2 : 1) - peek) / 2;
                 final list = ListView.separated(
-                  key: ValueKey(g.duplicateId), // a new group starts scrolled back to the start
                   controller: _scroll,
                   scrollDirection: stacked ? Axis.vertical : Axis.horizontal,
                   physics: (_zoomed || assets.length <= 2) ? const NeverScrollableScrollPhysics() : null,
