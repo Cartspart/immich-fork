@@ -73,14 +73,28 @@ String sizeText(int? bytes) {
   return '${v.toStringAsFixed(i == 0 ? 0 : 1)} ${units[i]}';
 }
 
-/// Which differences are worth pointing out between two photos.
-String compareHint(DupAsset a, DupAsset b) {
+/// Which differences are worth pointing out between two photos. [first] / [second] name their places on screen
+/// ("Left"/"Right" side by side, "Top"/"Bottom" stacked).
+String compareHint(DupAsset a, DupAsset b, {String first = 'Left', String second = 'Right'}) {
   final parts = <String>[];
   if (a.fileSize != null && b.fileSize != null && a.fileSize != b.fileSize) {
-    parts.add(a.fileSize! > b.fileSize! ? 'Left is larger' : 'Right is larger');
+    parts.add('${a.fileSize! > b.fileSize! ? first : second} is larger');
   }
   if (a.pixels != null && b.pixels != null && a.pixels != b.pixels) {
-    parts.add(a.pixels! > b.pixels! ? 'Left has more pixels' : 'Right has more pixels');
+    parts.add('${a.pixels! > b.pixels! ? first : second} has more pixels');
   }
   return parts.join(' · ');
+}
+
+/// The id of the photo with the biggest file, or null when there is no single biggest one (a tie, or sizes unknown).
+String? largestFileId(List<DupAsset> assets) => _uniqueMax(assets, (a) => a.fileSize);
+
+/// The id of the photo with the most pixels, or null when there is no single one.
+String? mostPixelsId(List<DupAsset> assets) => _uniqueMax(assets, (a) => a.pixels);
+
+String? _uniqueMax(List<DupAsset> assets, int? Function(DupAsset) value) {
+  final known = assets.where((a) => value(a) != null).toList();
+  if (known.length < 2) return null;
+  known.sort((x, y) => value(y)!.compareTo(value(x)!));
+  return value(known[0]) == value(known[1]) ? null : known[0].id;
 }

@@ -36,4 +36,17 @@ void main() {
     expect(sizeText(1536), '1.5 KB');
     expect(sizeText(null), '?');
   });
+
+  test('hint names follow the layout, badges need a single winner', () {
+    const a = DupAsset(id: 'a', name: 'a', fileSize: 200, width: 10, height: 10);
+    const b = DupAsset(id: 'b', name: 'b', fileSize: 100, width: 20, height: 20);
+    expect(compareHint(a, b), 'Left is larger · Right has more pixels');
+    expect(compareHint(a, b, first: 'Top', second: 'Bottom'), 'Top is larger · Bottom has more pixels');
+    expect(largestFileId([a, b]), 'a');
+    expect(mostPixelsId([a, b]), 'b');
+    const c = DupAsset(id: 'c', name: 'c', fileSize: 200, width: 20, height: 20);
+    expect(largestFileId([a, c]), isNull);
+    expect(mostPixelsId([b, c]), isNull);
+    expect(largestFileId([a]), isNull);
+  });
 }

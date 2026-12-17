@@ -11,7 +11,6 @@ import 'package:immich_mobile/fork/duplicates/logic/duplicate_logic.dart';
 import 'package:immich_mobile/fork/duplicates/model/duplicate_models.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart' show AssetViewer;
 import 'package:immich_mobile/presentation/widgets/images/full_image.widget.dart';
-import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart' show timelineFactoryProvider;
@@ -40,13 +39,27 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
   String? _error;
   int _index = 0;
   final Map<String, Map<String, DupChoice>> _choices = {};
-  int _left = 0;
-  int _right = 1;
-  bool _nextIsRight = true;
   bool _linkZoom = true;
   bool? _stacked; // null: decide from the screen orientation
-  final _ctrlA = TransformationController();
-  final _ctrlB = TransformationController();
+  // One zoom controller shared by every photo while the zoom is linked, one per photo otherwise.
+  late final TransformationController _shared = _makeController();
+  final Map<String, TransformationController> _ctrls = {};
+  bool _zoomed = false; // some photo is zoomed in: then a drag pans it instead of scrolling the list
+
+  TransformationController _makeController() {
+    final c = TransformationController();
+    c.addListener(_zoomChanged);
+    return c;
+  }
+
+  TransformationController _controllerFor(String id) =>
+      _linkZoom ? _shared : _ctrls.putIfAbsent(id, _makeController);
+
+  void _zoomChanged() {
+    final zoomed = _shared.value.getMaxScaleOnAxis() > 1.05 ||
+        _ctrls.values.any((c) => c.value.getMaxScaleOnAxis() > 1.05);
+    if (zoomed != _zoomed && mounted) setState(() => _zoomed = zoomed);
+  }
   int _handled = 0;
   static const _undoWindow = Duration(seconds: 7);
   // Groups whose photos are trashed but which the server has not been told about yet (Undo still possible).
@@ -68,8 +81,10 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     for (final id in _pending.keys.toList()) {
       _flush(id); // leaving the screen ends the Undo window
     }
-    _ctrlA.dispose();
-    _ctrlB.dispose();
+    _shared.dispose();
+    for (final c in _ctrls.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -106,15 +121,14 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
   }
 
   void _enterGroup() {
-    _left = 0;
-    _right = 1;
-    _nextIsRight = true;
     _resetZoom();
   }
 
   void _resetZoom() {
-    _ctrlA.value = Matrix4.identity();
-    _ctrlB.value = Matrix4.identity();
+    _shared.value = Matrix4.identity();
+    for (final c in _ctrls.values) {
+      c.value = Matrix4.identity();
+    }
   }
 
   void _go(int delta) {
@@ -122,18 +136,6 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     if (next < 0 || next >= _groups.length) return;
     setState(() => _index = next);
     _enterGroup();
-  }
-
-  void _pick(int i) {
-    setState(() {
-      if (_nextIsRight) {
-        _right = i == _left ? _right : i;
-      } else {
-        _left = i == _right ? _left : i;
-      }
-      _nextIsRight = !_nextIsRight;
-    });
-    _resetZoom();
   }
 
   Future<void> _openViewer(DupAsset a) async {
@@ -252,7 +254,6 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
     final stacked = _stacked ?? portrait;
     final g = _group;
@@ -274,7 +275,6 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
               icon: Icon(stacked ? Icons.view_column_rounded : Icons.view_agenda_rounded),
               onPressed: () => setState(() => _stacked = !stacked),
             ),
-            IconButton(tooltip: 'Reset zoom', icon: const Icon(Icons.zoom_out_map_rounded), onPressed: _resetZoom),
           ],
         ],
       ),
@@ -296,7 +296,6 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
               child: Column(
                 children: [
                   Expanded(child: _compare(g, stacked)),
-                  if (g.assets.length > 2) _strip(g, scheme),
                   _bottomBar(g),
                 ],
               ),
@@ -305,36 +304,60 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
   }
 
   Widget _compare(DupGroup g, bool stacked) {
-    final l = g.assets[_left.clamp(0, g.assets.length - 1)];
-    final r = g.assets[_right.clamp(0, g.assets.length - 1)];
-    final hint = compareHint(l, r);
-    final panes = [
-      Expanded(child: _pane(l, _ctrlA, 'Left')),
-      SizedBox(width: stacked ? 0 : 6, height: stacked ? 6 : 0),
-      Expanded(child: _pane(r, _linkZoom ? _ctrlA : _ctrlB, 'Right')),
-    ];
+    final assets = g.assets;
+    // The hint only makes sense for exactly two photos; with more, the corner badges say which is biggest.
+    final hint = assets.length == 2
+        ? compareHint(assets[0], assets[1], first: stacked ? 'Top' : 'Left', second: stacked ? 'Bottom' : 'Right')
+        : '';
+    final largest = largestFileId(assets);
+    final mostPixels = mostPixelsId(assets);
+    final textTheme = Theme.of(context).textTheme;
     return Column(
       children: [
-        // The count lives here, not in the app bar, where the buttons used to cut it off.
+        // The count lives here (not in the app bar, where the buttons cut it off), left aligned so it never shifts
+        // when the hint on the right comes and goes.
         Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Text(
-            'Group ${_index + 1} of ${_groups.length}${hint.isEmpty ? '' : '  ·  $hint'}',
-            style: Theme.of(context).textTheme.labelLarge,
-            textAlign: TextAlign.center,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Row(
+            children: [
+              Text('Group ${_index + 1} of ${_groups.length}', style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(width: 12),
+              Expanded(child: Text(hint, textAlign: TextAlign.end, style: textTheme.labelMedium)),
+            ],
           ),
         ),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: stacked ? Column(children: panes) : Row(children: panes),
+            child: LayoutBuilder(
+              builder: (context, c) {
+                const gap = 6.0;
+                // Two photos always fill the area; with more, the rest scroll in (down when stacked, right when side by side).
+                final total = stacked ? c.maxHeight : c.maxWidth;
+                final extent = (total - gap) / 2;
+                return ListView.separated(
+                  scrollDirection: stacked ? Axis.vertical : Axis.horizontal,
+                  physics: (_zoomed || assets.length <= 2) ? const NeverScrollableScrollPhysics() : null,
+                  itemCount: assets.length,
+                  separatorBuilder: (_, _) => SizedBox(width: stacked ? 0 : gap, height: stacked ? gap : 0),
+                  itemBuilder: (context, i) {
+                    final a = assets[i];
+                    return SizedBox(
+                      width: stacked ? null : extent,
+                      height: stacked ? extent : null,
+                      child: _pane(a, largest: a.id == largest, mostPixels: a.id == mostPixels),
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _pane(DupAsset a, TransformationController ctrl, String side) {
+  Widget _pane(DupAsset a, {required bool largest, required bool mostPixels}) {
     final scheme = Theme.of(context).colorScheme;
     final choice = _groupChoices[a.id] ?? DupChoice.keep;
     final keep = choice == DupChoice.keep;
@@ -352,9 +375,30 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
             Expanded(
               child: ColoredBox(
                 color: Colors.black,
-                child: asset == null
-                    ? const Center(child: Text('Not synced to this phone yet', style: TextStyle(color: Colors.white70)))
-                    : _ZoomPane(asset: asset, controller: ctrl),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (asset == null)
+                      const Center(child: Text('Not synced to this phone yet', style: TextStyle(color: Colors.white70)))
+                    else
+                      _ZoomPane(asset: asset, controller: _controllerFor(a.id), onTap: () => _openViewer(a)),
+                    if (largest || mostPixels)
+                      Positioned(
+                        left: 6,
+                        top: 6,
+                        child: IgnorePointer(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (largest) const _Badge(icon: Icons.sd_storage_rounded, label: 'Largest'),
+                              if (largest && mostPixels) const SizedBox(width: 4),
+                              if (mostPixels) const _Badge(icon: Icons.photo_size_select_large_rounded, label: 'Most pixels'),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
             Container(
@@ -367,10 +411,6 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                     children: [
                       Expanded(child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
                       if (a.isFavorite) const Icon(Icons.favorite_rounded, size: 14),
-                      InkWell(
-                        onTap: () => _openViewer(a),
-                        child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.open_in_full_rounded, size: 18)),
-                      ),
                     ],
                   ),
                   Text(
@@ -383,9 +423,12 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                     child: SegmentedButton<DupChoice>(
                       showSelectedIcon: false,
                       style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                      segments: const [
-                        ButtonSegment(value: DupChoice.keep, label: Text('Keep')),
-                        ButtonSegment(value: DupChoice.delete, label: Text('Delete')),
+                      segments: [
+                        const ButtonSegment(value: DupChoice.keep, label: Text('Keep')),
+                        ButtonSegment(
+                          value: DupChoice.delete,
+                          label: Text('Delete', style: TextStyle(color: scheme.error, fontWeight: FontWeight.w700)),
+                        ),
                       ],
                       selected: {choice},
                       onSelectionChanged: (s) => setState(() => _groupChoices[a.id] = s.first),
@@ -396,35 +439,6 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _strip(DupGroup g, ColorScheme scheme) {
-    return SizedBox(
-      height: 64,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        itemCount: g.assets.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (context, i) {
-          final a = g.assets[i];
-          final shown = i == _left || i == _right;
-          final keep = (_groupChoices[a.id] ?? DupChoice.keep) == DupChoice.keep;
-          final asset = ref.watch(_dupAssetProvider(a.id)).valueOrNull;
-          return GestureDetector(
-            onTap: () => _pick(i),
-            child: Container(
-              width: 52,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: keep ? scheme.primary : scheme.error, width: shown ? 3 : 1),
-              ),
-              child: ClipRRect(borderRadius: BorderRadius.circular(6), child: Thumbnail.fromAsset(asset: asset)),
-            ),
-          );
-        },
       ),
     );
   }
@@ -455,8 +469,9 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
 class _ZoomPane extends StatelessWidget {
   final RemoteAsset asset;
   final TransformationController controller;
+  final VoidCallback onTap;
 
-  const _ZoomPane({required this.asset, required this.controller});
+  const _ZoomPane({required this.asset, required this.controller, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -465,6 +480,7 @@ class _ZoomPane extends StatelessWidget {
         final size = Size(c.maxWidth, c.maxHeight);
         Offset tap = Offset.zero;
         return GestureDetector(
+          onTap: onTap, // opens the normal viewer
           onDoubleTapDown: (d) => tap = d.localPosition,
           onDoubleTap: () {
             if (controller.value.getMaxScaleOnAxis() > 1.05) {
@@ -507,6 +523,30 @@ class _Message extends StatelessWidget {
             action,
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A small dark label in the corner of a photo.
+class _Badge extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _Badge({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: Colors.white),
+          const SizedBox(width: 3),
+          Text(label, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+        ],
       ),
     );
   }

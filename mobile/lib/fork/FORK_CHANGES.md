@@ -631,3 +631,9 @@ dismisses the group about 7 seconds later (or when you leave the screen). Undo w
 cancels the dismissal, so the group stays a real duplicate group on the server until you apply it again.
 
 Duplicates pill: swipe it sideways or up to dismiss it early.
+
+Duplicates picker polish: tapping a photo opens the normal viewer (no expand button; pinch, double tap and pan still work on
+the photo itself); the reset-zoom button is gone; groups of three or more are all shown in one scrolling list (down when
+stacked, right when side by side) instead of a thumbnail strip; "Top/Bottom" replaces "Left/Right" in the larger / more pixels
+hint when stacked; the Delete label is red; "Group x of N" is larger and left aligned; each photo shows corner badges for the
+largest file and the most pixels (only when one photo clearly wins). While a photo is zoomed, dragging pans it instead of scrolling.
