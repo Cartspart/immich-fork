@@ -340,7 +340,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                 // Two photos always fill the area; with more, the rest scroll in (down when stacked, right when side by side).
                 final total = stacked ? c.maxHeight : c.maxWidth;
                 // With more than two, the third photo peeks in at the edge to show there is more to scroll to.
-                final peek = assets.length > 2 ? 36.0 : 0.0;
+                final peek = assets.length > 2 ? (stacked ? 36.0 : 24.0) : 0.0;
                 final extent = (total - gap * (assets.length > 2 ? 2 : 1) - peek) / 2;
                 final list = ListView.separated(
                   controller: _scroll,
@@ -445,12 +445,21 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                     width: double.infinity,
                     child: SegmentedButton<DupChoice>(
                       showSelectedIcon: false,
-                      style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)),
+                        textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 13)),
+                      ),
                       segments: [
-                        const ButtonSegment(value: DupChoice.keep, label: Text('Keep')),
+                        const ButtonSegment(value: DupChoice.keep, label: Text('Keep', maxLines: 1, softWrap: false)),
                         ButtonSegment(
                           value: DupChoice.delete,
-                          label: Text('Delete', style: TextStyle(color: scheme.error, fontWeight: FontWeight.w700)),
+                          label: Text(
+                            'Delete',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(color: scheme.error, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ],
                       selected: {choice},
