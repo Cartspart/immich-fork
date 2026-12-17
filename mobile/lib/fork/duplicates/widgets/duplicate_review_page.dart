@@ -45,7 +45,8 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
   // One zoom controller shared by every photo while the zoom is linked, one per photo otherwise.
   late final TransformationController _shared = _makeController();
   final Map<String, TransformationController> _ctrls = {};
-  bool _zoomed = false; // some photo is zoomed in: then a drag pans it instead of scrolling the list
+  bool _zoomed = false; // some photo is zoomed in
+  int _touching = 0; // fingers on a photo: while zoomed, a drag there pans the photo; elsewhere the list scrolls
 
   TransformationController _makeController() {
     final c = TransformationController();
@@ -344,7 +345,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                 final list = ListView.separated(
                   controller: _scroll,
                   scrollDirection: stacked ? Axis.vertical : Axis.horizontal,
-                  physics: (_zoomed || assets.length <= 2) ? const NeverScrollableScrollPhysics() : null,
+                  physics: (assets.length <= 2 || (_zoomed && _touching > 0)) ? const NeverScrollableScrollPhysics() : null,
                   itemCount: assets.length,
                   separatorBuilder: (_, _) => SizedBox(width: stacked ? 0 : gap, height: stacked ? gap : 0),
                   itemBuilder: (context, i) {
@@ -395,7 +396,14 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                     if (asset == null)
                       const Center(child: Text('Not synced to this phone yet', style: TextStyle(color: Colors.white70)))
                     else
-                      _ZoomPane(asset: asset, controller: _controllerFor(a.id), onTap: () => _openViewer(a)),
+                      _ZoomPane(
+                        asset: asset,
+                        controller: _controllerFor(a.id),
+                        onTap: () => _openViewer(a),
+                        onTouch: (down) {
+                          if (mounted) setState(() => _touching = (_touching + (down ? 1 : -1)).clamp(0, 10));
+                        },
+                      ),
                     if (largest || mostPixels || oldest)
                       Positioned(
                         left: 6,
@@ -485,8 +493,9 @@ class _ZoomPane extends StatelessWidget {
   final RemoteAsset asset;
   final TransformationController controller;
   final VoidCallback onTap;
+  final void Function(bool down) onTouch;
 
-  const _ZoomPane({required this.asset, required this.controller, required this.onTap});
+  const _ZoomPane({required this.asset, required this.controller, required this.onTap, required this.onTouch});
 
   @override
   Widget build(BuildContext context) {
@@ -494,7 +503,11 @@ class _ZoomPane extends StatelessWidget {
       builder: (context, c) {
         final size = Size(c.maxWidth, c.maxHeight);
         Offset tap = Offset.zero;
-        return GestureDetector(
+        return Listener(
+          onPointerDown: (_) => onTouch(true),
+          onPointerUp: (_) => onTouch(false),
+          onPointerCancel: (_) => onTouch(false),
+          child: GestureDetector(
           onTap: onTap, // opens the normal viewer
           onDoubleTapDown: (d) => tap = d.localPosition,
           onDoubleTap: () {
@@ -509,6 +522,7 @@ class _ZoomPane extends StatelessWidget {
             minScale: 1,
             maxScale: 10,
             child: SizedBox.expand(child: FullImage(asset, size: size, fit: BoxFit.contain)),
+          ),
           ),
         );
       },

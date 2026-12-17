@@ -641,3 +641,5 @@ largest file and the most pixels (only when one photo clearly wins). While a pho
 Duplicates picker, more: groups of three or more show a scroll bar (right edge when stacked, bottom when side by side) and the third
 photo peeks in at the edge. An "Oldest" badge marks the earliest photo. Default choices: favourites are always kept; otherwise, when
 file size and pixels are identical, the oldest is kept; otherwise the server's suggestion.
+
+Duplicates picker: the list only stops scrolling while a finger is on a zoomed photo (so it can pan); a drag on the info area or any unzoomed photo still scrolls.
