@@ -44,9 +44,22 @@ DupAsset _parseAsset(Map a) {
   );
 }
 
-/// The starting choices for a group: the server's suggestion, but never "delete everything" by default.
+/// The starting choices for a group, never "delete everything":
+/// 1. Favourites are always kept (and the rest deleted).
+/// 2. Otherwise, if the photos are the same in file size and pixels, the single oldest one is kept.
+/// 3. Otherwise, what the server suggests, or the first photo.
 Map<String, DupChoice> initialChoices(DupGroup group) {
-  var keep = group.suggestedKeep.where((id) => group.assets.any((a) => a.id == id)).toSet();
+  Set<String> keep = group.assets.where((a) => a.isFavorite).map((a) => a.id).toSet();
+  if (keep.isEmpty) {
+    final same = group.assets.every(
+      (a) => a.fileSize == group.assets.first.fileSize && a.pixels == group.assets.first.pixels,
+    );
+    final oldest = oldestId(group.assets);
+    if (same && oldest != null) keep = {oldest};
+  }
+  if (keep.isEmpty) {
+    keep = group.suggestedKeep.where((id) => group.assets.any((a) => a.id == id)).toSet();
+  }
   if (keep.isEmpty) keep = {group.assets.first.id};
   return {for (final a in group.assets) a.id: keep.contains(a.id) ? DupChoice.keep : DupChoice.delete};
 }
@@ -97,4 +110,12 @@ String? _uniqueMax(List<DupAsset> assets, int? Function(DupAsset) value) {
   if (known.length < 2) return null;
   known.sort((x, y) => value(y)!.compareTo(value(x)!));
   return value(known[0]) == value(known[1]) ? null : known[0].id;
+}
+
+/// The id of the photo with the earliest date, or null when there is no single oldest one.
+String? oldestId(List<DupAsset> assets) {
+  final dated = assets.where((a) => a.date != null).toList();
+  if (dated.length < 2) return null;
+  dated.sort((x, y) => x.date!.compareTo(y.date!));
+  return dated[0].date == dated[1].date ? null : dated[0].id;
 }

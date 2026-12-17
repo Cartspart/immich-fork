@@ -637,3 +637,7 @@ the photo itself); the reset-zoom button is gone; groups of three or more are al
 stacked, right when side by side) instead of a thumbnail strip; "Top/Bottom" replaces "Left/Right" in the larger / more pixels
 hint when stacked; the Delete label is red; "Group x of N" is larger and left aligned; each photo shows corner badges for the
 largest file and the most pixels (only when one photo clearly wins). While a photo is zoomed, dragging pans it instead of scrolling.
+
+Duplicates picker, more: groups of three or more show a scroll bar (right edge when stacked, bottom when side by side) and the third
+photo peeks in at the edge. An "Oldest" badge marks the earliest photo. Default choices: favourites are always kept; otherwise, when
+file size and pixels are identical, the oldest is kept; otherwise the server's suggestion.

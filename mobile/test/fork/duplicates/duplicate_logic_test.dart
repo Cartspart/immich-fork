@@ -49,4 +49,19 @@ void main() {
     expect(mostPixelsId([b, c]), isNull);
     expect(largestFileId([a]), isNull);
   });
+
+  test('favourites are kept by default, then the oldest of identical photos', () {
+    DupAsset mk(String id, {bool fav = false, int day = 1}) =>
+        DupAsset(id: id, name: id, fileSize: 100, width: 10, height: 10, isFavorite: fav, date: DateTime(2020, 1, day));
+    DupGroup grp(List<DupAsset> a) => DupGroup(duplicateId: 'g', assets: a, suggestedKeep: {a.last.id});
+    var c = initialChoices(grp([mk('a', day: 2), mk('b', fav: true, day: 3), mk('c', day: 1)]));
+    expect(c['b'], DupChoice.keep);
+    expect(c['a'], DupChoice.delete);
+    expect(c['c'], DupChoice.delete);
+    c = initialChoices(grp([mk('a', day: 2), mk('b', day: 3), mk('c', day: 1)]));
+    expect(c['c'], DupChoice.keep);
+    expect(c['a'], DupChoice.delete);
+    expect(oldestId([mk('a', day: 2), mk('c', day: 1)]), 'c');
+    expect(oldestId([mk('a'), mk('b')]), isNull);
+  });
 }

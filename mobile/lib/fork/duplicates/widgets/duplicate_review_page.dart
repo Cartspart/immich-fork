@@ -39,6 +39,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
   String? _error;
   int _index = 0;
   final Map<String, Map<String, DupChoice>> _choices = {};
+  final _scroll = ScrollController();
   bool _linkZoom = true;
   bool? _stacked; // null: decide from the screen orientation
   // One zoom controller shared by every photo while the zoom is linked, one per photo otherwise.
@@ -81,6 +82,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     for (final id in _pending.keys.toList()) {
       _flush(id); // leaving the screen ends the Undo window
     }
+    _scroll.dispose();
     _shared.dispose();
     for (final c in _ctrls.values) {
       c.dispose();
@@ -311,6 +313,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
         : '';
     final largest = largestFileId(assets);
     final mostPixels = mostPixelsId(assets);
+    final oldest = oldestId(assets);
     final textTheme = Theme.of(context).textTheme;
     return Column(
       children: [
@@ -334,8 +337,12 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                 const gap = 6.0;
                 // Two photos always fill the area; with more, the rest scroll in (down when stacked, right when side by side).
                 final total = stacked ? c.maxHeight : c.maxWidth;
-                final extent = (total - gap) / 2;
-                return ListView.separated(
+                // With more than two, the third photo peeks in at the edge to show there is more to scroll to.
+                final peek = assets.length > 2 ? 36.0 : 0.0;
+                final extent = (total - gap * (assets.length > 2 ? 2 : 1) - peek) / 2;
+                final list = ListView.separated(
+                  key: ValueKey(g.duplicateId), // a new group starts scrolled back to the start
+                  controller: _scroll,
                   scrollDirection: stacked ? Axis.vertical : Axis.horizontal,
                   physics: (_zoomed || assets.length <= 2) ? const NeverScrollableScrollPhysics() : null,
                   itemCount: assets.length,
@@ -345,9 +352,16 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                     return SizedBox(
                       width: stacked ? null : extent,
                       height: stacked ? extent : null,
-                      child: _pane(a, largest: a.id == largest, mostPixels: a.id == mostPixels),
+                      child: _pane(a, largest: a.id == largest, mostPixels: a.id == mostPixels, oldest: a.id == oldest),
                     );
                   },
+                );
+                if (assets.length <= 2) return list;
+                return Scrollbar(
+                  controller: _scroll,
+                  thumbVisibility: true,
+                  scrollbarOrientation: stacked ? ScrollbarOrientation.right : ScrollbarOrientation.bottom,
+                  child: list,
                 );
               },
             ),
@@ -357,7 +371,7 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
     );
   }
 
-  Widget _pane(DupAsset a, {required bool largest, required bool mostPixels}) {
+  Widget _pane(DupAsset a, {required bool largest, required bool mostPixels, required bool oldest}) {
     final scheme = Theme.of(context).colorScheme;
     final choice = _groupChoices[a.id] ?? DupChoice.keep;
     final keep = choice == DupChoice.keep;
@@ -382,17 +396,18 @@ class _DuplicateReviewPageState extends ConsumerState<DuplicateReviewPage> {
                       const Center(child: Text('Not synced to this phone yet', style: TextStyle(color: Colors.white70)))
                     else
                       _ZoomPane(asset: asset, controller: _controllerFor(a.id), onTap: () => _openViewer(a)),
-                    if (largest || mostPixels)
+                    if (largest || mostPixels || oldest)
                       Positioned(
                         left: 6,
                         top: 6,
                         child: IgnorePointer(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          child: Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
                             children: [
                               if (largest) const _Badge(icon: Icons.sd_storage_rounded, label: 'Largest'),
-                              if (largest && mostPixels) const SizedBox(width: 4),
                               if (mostPixels) const _Badge(icon: Icons.photo_size_select_large_rounded, label: 'Most pixels'),
+                              if (oldest) const _Badge(icon: Icons.history_rounded, label: 'Oldest'),
                             ],
                           ),
                         ),
