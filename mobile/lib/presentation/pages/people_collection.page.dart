@@ -9,11 +9,11 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/string_extensions.dart';
 import 'package:immich_mobile/fork/people_menu/logic/people_menu_logic.dart'; // FORK(people-menu)
 import 'package:immich_mobile/fork/people_menu/widgets/person_menu.dart'; // FORK(people-menu)
+import 'package:immich_mobile/fork/people_menu/widgets/pressable_face.dart'; // FORK(people-menu)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/utils/image_url_builder.dart';
-import 'package:immich_mobile/utils/people.utils.dart';
 import 'package:immich_mobile/widgets/common/search_field.dart';
 
 @RoutePage()
@@ -93,13 +93,12 @@ class _PeopleCollectionPageState extends ConsumerState<PeopleCollectionPage> {
                     return Column(
                       key: ValueKey(person.id),
                       children: [
-                        GestureDetector(
+                        PressableFace( // FORK(people-menu): hold a face for the actions menu
                           onTap: () {
                             unawaited(context.pushRoute(PersonRoute(person: person)));
                           },
-                          // FORK(people-menu): hold a face for the actions menu
-                          onLongPressStart: (d) => unawaited(
-                            showPersonMenu(context, ref, person: person, everyone: everyone, at: d.globalPosition),
+                          onLongPress: (at) => unawaited(
+                            showPersonMenu(context, ref, person: person, everyone: everyone, at: at),
                           ),
                           child: Stack(
                             clipBehavior: Clip.none,
@@ -130,7 +129,7 @@ class _PeopleCollectionPageState extends ConsumerState<PeopleCollectionPage> {
                         ),
                         const SizedBox(height: 12),
                         GestureDetector(
-                          onTap: () => showNameEditModal(context, person),
+                          onTap: () => renamePerson(context, ref, person: person, everyone: everyone), // FORK(people-menu)
                           child: person.name.isEmpty
                               ? Text(
                                   context.t.add_a_name,

@@ -658,3 +658,8 @@ birthday (the normal birthday dialog), change featured photo, hide person (with 
 - Upstream hooks (`FORK(people-menu)`): `domain/models/person.model.dart` (`isFavorite`), `data/db/main/dao/person.dart`,
   `presentation/pages/people_collection.page.dart`. Hidden people are not shown on the grid, so there is no way yet to un-hide one
   other than the Undo shown right after hiding (or the web app).
+
+people-menu polish: faces use `PressableFace` (shrinks on touch, a hold of ~0.3 s gives a haptic buzz and a small pop, then the
+menu springs open with rounded corners). Renaming a person (tap the name, or Rename in the menu) to a name someone else already
+has offers to merge them, with the same "can't be undone" warning; the person who already had the name is kept. The featured photo
+confirmation dialog now has a fixed size (the image could not be measured, so the dialog never opened).

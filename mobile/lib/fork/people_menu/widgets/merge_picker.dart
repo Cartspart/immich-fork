@@ -4,6 +4,25 @@ import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.
 import 'package:immich_mobile/utils/image_url_builder.dart';
 
 /// FORK(people-menu): pick who to merge into [keep], then confirm. Returns the chosen person, or null if cancelled.
+/// The warning shown before every merge. [what] says what is about to happen; the "can't be undone" part is always there.
+Future<bool> confirmMerge(BuildContext context, String what) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Merge people?'),
+      content: Text('$what\n\nThis can\'t be undone.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text('Merge', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
 Future<Person?> pickMergePerson(BuildContext context, List<Person> candidates, Person keep) async {
   final picked = await showModalBottomSheet<Person>(
     context: context,
@@ -14,24 +33,8 @@ Future<Person?> pickMergePerson(BuildContext context, List<Person> candidates, P
   if (picked == null || !context.mounted) return null;
   final keepName = keep.name.isEmpty ? 'this person' : keep.name;
   final otherName = picked.name.isEmpty ? 'the selected person' : picked.name;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Merge people?'),
-      content: Text(
-        'All photos of $otherName will be moved to $keepName, and $otherName will be removed.\n\n'
-        'This can\'t be undone.',
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: Text('Merge', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
-        ),
-      ],
-    ),
-  );
-  return ok == true ? picked : null;
+  final ok = await confirmMerge(context, 'All photos of $otherName will be moved to $keepName, and $otherName will be removed.');
+  return ok ? picked : null;
 }
 
 class _MergeList extends StatefulWidget {

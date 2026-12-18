@@ -27,7 +27,9 @@ class _FeaturePhotoPickerState extends ConsumerState<FeaturePhotoPicker> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Use this photo?'),
+        // A fixed width as well as height: the dialog measures its content, and the image cannot be measured.
         content: SizedBox(
+          width: 240,
           height: 240,
           child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Thumbnail.fromAsset(asset: asset, fit: BoxFit.contain)),
         ),
@@ -66,6 +68,7 @@ class _FeaturePhotoPickerState extends ConsumerState<FeaturePhotoPicker> {
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 2, crossAxisSpacing: 2),
             itemCount: photos.length,
             itemBuilder: (context, i) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: () => unawaited(_choose(photos[i])),
               child: Thumbnail.fromAsset(asset: photos[i]),
             ),

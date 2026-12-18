@@ -25,6 +25,15 @@ Future<void> showPersonMenu(
   final choice = await showMenu<_Action>(
     context: context,
     position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
+    elevation: 12,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    clipBehavior: Clip.antiAlias,
+    // A quick springy pop rather than the slow default fade.
+    popUpAnimationStyle: AnimationStyle(
+      duration: const Duration(milliseconds: 220),
+      reverseDuration: const Duration(milliseconds: 120),
+      curve: Curves.easeOutBack,
+    ),
     items: [
       PopupMenuItem(
         value: _Action.name,
@@ -65,7 +74,7 @@ Future<void> showPersonMenu(
 
   switch (choice) {
     case _Action.name:
-      await showNameEditModal(context, person);
+      await renamePerson(context, ref, person: person, everyone: everyone);
     case _Action.birthday:
       await showBirthdayEditModal(context, person);
     case _Action.feature:
@@ -97,4 +106,33 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(text)]);
+}
+
+/// Rename a person with the normal name dialog. If the new name is already taken by someone else, offer to merge the two
+/// (the person who already had the name is kept), with the usual warning.
+Future<void> renamePerson(
+  BuildContext context,
+  WidgetRef ref, {
+  required Person person,
+  required List<Person> everyone,
+}) async {
+  final newName = await showNameEditModal(context, person);
+  if (newName == null || !context.mounted) return;
+  final key = newName.trim().toLowerCase();
+  if (key.isEmpty) return;
+  final twin = everyone.where((p) => p.id != person.id && p.name.trim().toLowerCase() == key).firstOrNull;
+  if (twin == null) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final ok = await confirmMerge(
+    context,
+    'Someone is already called "${newName.trim()}". Merge them into one person?\n\n'
+    'All photos of this person will be moved to the existing "${twin.name}", and this person will be removed.',
+  );
+  if (!ok) return;
+  try {
+    await ref.read(peopleMenuServiceProvider).merge(twin.id, person.id);
+    messenger.showSnackBar(SnackBar(content: Text('Merged into ${twin.name}')));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Could not merge: $e')));
+  }
 }
