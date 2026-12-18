@@ -7,6 +7,8 @@ import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/extensions/string_extensions.dart';
+import 'package:immich_mobile/fork/people_menu/logic/people_menu_logic.dart'; // FORK(people-menu)
+import 'package:immich_mobile/fork/people_menu/widgets/person_menu.dart'; // FORK(people-menu)
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/routing/router.dart';
@@ -66,15 +68,16 @@ class _PeopleCollectionPageState extends ConsumerState<PeopleCollectionPage> {
           body: SafeArea(
             child: people.when(
               data: (people) {
+                final everyone = people; // FORK(people-menu)
                 final List<Person> filtered;
                 if (_search != null) {
-                  filtered = people.where((person) {
+                  filtered = favoritesFirst(people).where((person) {
                     return person.name.toLowerCase().removeDiacritics().contains(
                       _search!.toLowerCase().removeDiacritics(),
                     );
                   }).toList();
                 } else {
-                  filtered = people;
+                  filtered = favoritesFirst(people); // FORK(people-menu)
                 }
                 return GridView.builder(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -94,16 +97,35 @@ class _PeopleCollectionPageState extends ConsumerState<PeopleCollectionPage> {
                           onTap: () {
                             unawaited(context.pushRoute(PersonRoute(person: person)));
                           },
-                          child: Material(
-                            shape: const CircleBorder(side: BorderSide.none),
-                            elevation: 3,
-                            child: CircleAvatar(
-                              key: ValueKey(person.id),
-                              maxRadius: isTablet ? 100 / 2 : 96 / 2,
-                              backgroundImage: RemoteImageProvider(
-                                url: getFaceThumbnailUrl(person.id, updatedAt: person.updatedAt),
+                          // FORK(people-menu): hold a face for the actions menu
+                          onLongPressStart: (d) => unawaited(
+                            showPersonMenu(context, ref, person: person, everyone: everyone, at: d.globalPosition),
+                          ),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Material(
+                                shape: const CircleBorder(side: BorderSide.none),
+                                elevation: 3,
+                                child: CircleAvatar(
+                                  key: ValueKey(person.id),
+                                  maxRadius: isTablet ? 100 / 2 : 96 / 2,
+                                  backgroundImage: RemoteImageProvider(
+                                    url: getFaceThumbnailUrl(person.id, updatedAt: person.updatedAt),
+                                  ),
+                                ),
                               ),
-                            ),
+                              if (person.isFavorite) // FORK(people-menu)
+                                Positioned(
+                                  right: -2,
+                                  top: -2,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                                    child: const Icon(Icons.favorite_rounded, size: 14, color: Colors.white),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 12),

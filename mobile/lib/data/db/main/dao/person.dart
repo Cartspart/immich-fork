@@ -83,5 +83,5 @@ class PeopleDatabaseRepository extends DatabaseAccessor<Drift> with $PeopleDatab
 }
 
 extension on PersonEntityData {
-  Person toDto() => Person(id: id, updatedAt: updatedAt, name: name, birthDate: birthDate);
+  Person toDto() => Person(id: id, updatedAt: updatedAt, name: name, birthDate: birthDate, isFavorite: isFavorite); // FORK(people-menu)
 }

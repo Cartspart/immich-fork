@@ -643,3 +643,18 @@ photo peeks in at the edge. An "Oldest" badge marks the earliest photo. Default 
 file size and pixels are identical, the oldest is kept; otherwise the server's suggestion.
 
 Duplicates picker: the list only stops scrolling while a finger is on a zoomed photo (so it can pan); a drag on the info area or any unzoomed photo still scrolls.
+
+## people-menu: hold a face in Library > People
+
+Holding a face opens a menu in place (`fork/people_menu/widgets/person_menu.dart`): add/rename (the normal name dialog), add/change
+birthday (the normal birthday dialog), change featured photo, hide person (with Undo), merge with another person, favorite.
+
+- Featured photo: a grid of the person's photos (from the local database); the choice is sent as `featureFaceAssetId`, exactly
+  as the web app does. The server redraws the picture in the background, so the grid refreshes it again after a few seconds.
+- Merge: pick the other person, confirm the "can't be undone" warning. The person you held is the one that survives
+  (`POST /people/merge`, first id wins; falls back to the older per-person route).
+- Favorite / hide: `PUT /people/{id}` with `isFavorite` / `isHidden`, then mirrored in the local database at once.
+- Favourites are listed first on the grid with a heart in the corner; search is unchanged.
+- Upstream hooks (`FORK(people-menu)`): `domain/models/person.model.dart` (`isFavorite`), `data/db/main/dao/person.dart`,
+  `presentation/pages/people_collection.page.dart`. Hidden people are not shown on the grid, so there is no way yet to un-hide one
+  other than the Undo shown right after hiding (or the web app).
