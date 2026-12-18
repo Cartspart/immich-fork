@@ -13,6 +13,7 @@ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/widgets/common/mesmerizing_sliver_app_bar.dart';
+import 'package:immich_mobile/fork/privacy/recents_guard.dart'; // FORK(recents-guard)
 
 @RoutePage()
 class LockedFolderPage extends ConsumerStatefulWidget {
@@ -54,7 +55,8 @@ class _LockedFolderPageState extends ConsumerState<LockedFolderPage> with Widget
 
   @override
   Widget build(BuildContext context) {
-    return ProviderScope(
+    return RecentsGuard( // FORK(recents-guard): grey in the task switcher
+      child: ProviderScope(
       overrides: [
         timelineServiceProvider.overrideWith((ref) {
           final user = ref.watch(currentUserProvider);
@@ -76,6 +78,7 @@ class _LockedFolderPageState extends ConsumerState<LockedFolderPage> with Widget
                 bottomSheet: const LockedFolderBottomSheet(),
               ),
             ),
+    ),
     );
   }
 }

@@ -666,3 +666,11 @@ people-menu polish: faces use `PressableFace` (shrinks on touch, a hold of ~0.3 
 menu springs open with rounded corners). Renaming a person (tap the name, or Rename in the menu) to a name someone else already
 has offers to merge them, with the same "can't be undone" warning; the person who already had the name is kept. The featured photo
 confirmation dialog now has a fixed size (the image could not be measured, so the dialog never opened).
+
+## recents-guard: grey task switcher in the locked folder
+
+While the locked folder is open its picture is hidden in the recent-apps switcher; screenshots still work (no `FLAG_SECURE`).
+Android 13+: `setRecentsScreenshotEnabled(false)` through `fork/privacy/PrivacyChannel.kt` (the switcher then shows a blank
+placeholder). Older Android: `fork/privacy/recents_guard.dart` puts a grey cover with a lock over every page as soon as the app is
+no longer active. Hook: `presentation/pages/locked_folder.page.dart` (`FORK(recents-guard)`). Upstream's own blanking of the
+page and PIN re-lock on leaving the app is unchanged.
