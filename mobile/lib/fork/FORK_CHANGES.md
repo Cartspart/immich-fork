@@ -430,10 +430,13 @@ Actions -> "Fork - Android build" -> Run workflow. Download the APK from the run
 (`immich-fork-release-apk`).
 
 **Signing (important):** add two repository secrets (Settings -> Secrets and variables -> Actions): `FORK_KEYSTORE_BASE64`
-(base64 of a PKCS12 keystore with alias `fork`) and `FORK_KEYSTORE_PASSWORD` (store and key password). The workflow writes
-`mobile/android/key.jks`, which upstream's `app/build.gradle` already prefers for release builds. Keep the keystore safe:
-losing it means every installed copy must be uninstalled (wiping app data) before a build signed with a new key can be
-installed. Without the secrets each run is signed with a different throwaway key and cannot update the previous build.
+(base64 of a PKCS12 keystore with alias `fork`) and `FORK_KEYSTORE_PASSWORD` (store and key password). The build job never
+sees them: it builds an APK with Gradle's throwaway debug key, and a separate small `sign` job (no dependency or build code)
+re-signs it with `apksigner`, verifies it, and prints the certificate fingerprint in the run summary (use it to pin the
+signature in Obtainium). The `release` job only runs after `sign` succeeds, and `sign` fails when the secrets are missing, so a
+build signed with a throwaway key is never published. The key is unchanged, so updates install over the current app.
+Keep the keystore safe: losing it means every installed copy must be uninstalled (wiping app data) before a build signed with
+a new key can be installed.
 Local Windows builds are impractical: codegen needs mise, Rust, Java and openapi-generator.
 
 **Build speed (about 21 min before, measured per step):** the release build itself is ~10 min and codegen ~4 min (the free

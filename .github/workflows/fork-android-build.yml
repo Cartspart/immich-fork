@@ -78,29 +78,6 @@ jobs:
         with:
           targets: android/arm64
 
-      # A FIXED signing key makes every build installable over the previous one (keeping your login and local data).
-      # Without it Gradle falls back to a throwaway debug key that is different on every GitHub run, so Android
-      # refuses the update and you would have to uninstall first (which wipes the app's data).
-      # Add the secrets FORK_KEYSTORE_BASE64 and FORK_KEYSTORE_PASSWORD (see mobile/lib/fork/FORK_CHANGES.md).
-      - name: Set up signing key
-        id: signing
-        env:
-          KEYSTORE_BASE64: ${{ secrets.FORK_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > mobile/android/key.jks
-            {
-              echo "ALIAS=fork"
-              echo "ANDROID_KEY_PASSWORD=$KEYSTORE_PASSWORD"
-              echo "ANDROID_STORE_PASSWORD=$KEYSTORE_PASSWORD"
-            } >> "$GITHUB_ENV"
-            echo "mode=fixed" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::No signing secrets set: this APK uses a throwaway key and cannot update an earlier build."
-            echo "mode=throwaway" >> "$GITHUB_OUTPUT"
-          fi
-
       # Caches between runs (the biggest speed-up after building only arm64). A miss just means a slower run.
       - name: Cache Gradle and pub packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (same pin as upstream) # zizmor: ignore[cache-poisoning] APK is for personal use
@@ -186,12 +163,14 @@ jobs:
           echo "version=$name" >> "$GITHUB_OUTPUT"
           flutter build apk --release --target-platform android-arm64 --build-name "$name" --build-number "$code"
 
-      - name: Upload APK
+      # This APK carries only Gradle's throwaway debug key: it is NOT installable as an update. The "sign" job below
+      # re-signs it with your real key. The build job (which runs every dependency and build script) never sees that key.
+      - name: Upload unsigned APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: immich-fork-release-apk
+          name: immich-fork-unsigned-apk
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 14
+          retention-days: 2
 
       - name: Summary
         run: |
@@ -199,15 +178,70 @@ jobs:
             echo "### Fork build"
             echo "- analyze: ${{ steps.analyze.outcome }} (only runs when started manually with run_checks)"
             echo "- fork tests: ${{ steps.test.outcome }} (same)"
-            echo "- signing key: ${{ steps.signing.outputs.mode }}"
-            echo "- APK: uploaded as artifact \`immich-fork-release-apk\`"
+            echo "- APK: built unsigned, the sign job signs it (artifact \`immich-fork-release-apk\`)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The only job that sees the signing key. It runs no dependency or build code: it downloads the APK, signs it with the
+  # Android SDK's own apksigner (preinstalled on the runner), checks the result and uploads it. It refuses to continue
+  # without the key, so a build can never be published signed with the throwaway key.
+  # Needs the repo secrets FORK_KEYSTORE_BASE64 and FORK_KEYSTORE_PASSWORD (see mobile/lib/fork/FORK_CHANGES.md).
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Download the unsigned APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: immich-fork-unsigned-apk
+
+      - name: Sign and verify
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FORK_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ]; then
+            echo "::error::Signing secrets are missing. Refusing to publish an APK signed with a throwaway key."
+            exit 1
+          fi
+          tools="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* | sort -V | tail -1)"
+          keystore="${RUNNER_TEMP}/fork-key.jks"
+          trap 'rm -f "$keystore"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias fork \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out immich-fork-signed.apk app-release.apk
+          rm -f "$keystore"
+          "$tools/apksigner" verify --verbose --print-certs immich-fork-signed.apk > verify.txt
+          cat verify.txt | grep -E "Verifies|Number of signers|SHA-256 digest|v2 scheme|v3 scheme" || true
+          grep -q "^Verifies" verify.txt
+          # Only the real key may be used: the debug certificate (CN=Android Debug) must not be on the result.
+          if grep -qi "CN=Android Debug" verify.txt; then
+            echo "::error::The APK is still signed with the debug key."
+            exit 1
+          fi
+          mv immich-fork-signed.apk app-release.apk
+          {
+            echo "### Signing"
+            echo "- signed with the fixed key (certificate fingerprint, for pinning in Obtainium):"
+            grep "certificate SHA-256 digest" verify.txt | sed 's/^/  - /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: immich-fork-release-apk
+          path: app-release.apk
+          retention-days: 14
 
   # The only job with write access. It runs no third-party code: it downloads the APK the build job uploaded and
   # publishes it. Pushes to fork/* publish the APK as a pre-release: open the repo's Releases page on your phone and tap
   # the .apk. (Tag = version, so every build is kept; delete old ones whenever you like.)
   release:
-    needs: build
+    needs: [build, sign]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
