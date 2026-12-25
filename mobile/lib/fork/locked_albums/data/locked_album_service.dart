@@ -27,6 +27,9 @@ class LockedAlbumsView {
 
   List<LockedAlbum> get sorted => sortLockedAlbums(albums, names, sort);
 
+  /// Checksums of the favorite photos.
+  Set<String> get favorites => byId(kLockedFavoritesId)?.checksums ?? const {};
+
   LockedAlbum? byId(String id) {
     for (final a in albums) {
       if (a.id == id) {
@@ -222,6 +225,9 @@ class LockedAlbumsController extends AsyncNotifier<LockedAlbumsView> {
   Future<void> forget(Set<String> checksums) => _commit([
     for (final a in _view.albums) a.withChecksums(a.checksums.difference(checksums)),
   ]);
+
+  Future<void> setFavorite(Set<String> checksums, bool favorite) =>
+      _commit(setLockedFavorite(_view.albums, checksums, favorite, DateTime.now().millisecondsSinceEpoch));
 
   Future<void> setSort(LockedAlbumSort sort) async {
     final current = _view;

@@ -59,7 +59,8 @@ class ViewerBottomBar extends ConsumerWidget {
       if (!isInTrash) ..._actionColumnButtons(context, ref, const [VideoEditAction(source: .viewer)]),
 
       // FORK(locked-albums): in the locked folder, "Add to private album" takes the place of "Add to"
-      if (isInLockedView && !isInTrash) ..._actionColumnButtons(context, ref, const [LockedAlbumAddAction(source: .viewer)]),
+      if (isInLockedView && !isInTrash)
+        ..._actionColumnButtons(context, ref, const [LockedFavoriteAction(source: .viewer), LockedAlbumAddAction(source: .viewer)]),
 
       // FORK(locked-albums): the locked folder has its own trash: "Trash" for live photos, "Delete" inside its trash
       if (isInLockedView)

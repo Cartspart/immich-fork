@@ -64,4 +64,15 @@ void main() {
     expect(lockedFolderTimedOut(t, t.add(const Duration(minutes: 5))), isTrue);
     expect(lockedFolderTimedOut(t, t.subtract(const Duration(minutes: 1))), isTrue);
   });
+
+  test('favorites are an album with a reserved id that is not listed or counted as sorted', () {
+    final withFav = setLockedFavorite([a], {'x', 'q'}, true, 5);
+    expect(withFav.length, 2);
+    expect(withFav.last.id, kLockedFavoritesId);
+    expect(sortLockedAlbums(withFav, const {}, LockedAlbumSort.defaults).any((e) => e.id == kLockedFavoritesId), isFalse);
+    expect(unsortedChecksums({'x', 'q', 'n'}, withFav), {'q', 'n'});
+    final removed = setLockedFavorite(withFav, {'q'}, false, 6);
+    expect(removed.last.checksums, {'x'});
+    expect(setLockedFavorite([a], {'x'}, false, 1), [a]);
+  });
 }

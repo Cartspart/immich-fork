@@ -63,3 +63,27 @@ class LockedAlbumRemoveAction extends AssetActionBuilder {
     );
   }
 }
+
+/// The heart: adds the photos to the locked folder's favorites, or removes them when they all are favorites already.
+class LockedFavoriteAction extends AssetActionBuilder {
+  const LockedFavoriteAction({required super.source});
+
+  @override
+  ActionItem? create(BuildContext context, WidgetRef ref) {
+    final checksums = _lockedChecksums(ref.watch(assetsActionProvider(source)));
+    if (checksums.isEmpty) {
+      return null;
+    }
+    final favorites = ref.watch(lockedAlbumsProvider.select((v) => v.valueOrNull?.favorites)) ?? const <String>{};
+    final all = favorites.containsAll(checksums);
+    return ActionItem(
+      icon: all ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+      label: all ? 'Unfavorite' : 'Favorite',
+      onAction: () async {
+        final now = _lockedChecksums(ref.read(assetsActionProvider(source)));
+        await ref.read(lockedAlbumsProvider.notifier).setFavorite(now, !all);
+        ref.read(clearSelectionProvider(source))();
+      },
+    );
+  }
+}

@@ -20,6 +20,7 @@ class LockedFolderBottomSheet extends StatelessWidget {
       actions: <ActionColumnButton>[
         .new(action: AssetDebugAction(source: .timeline)),
         .new(action: ShareAction(source: .timeline)),
+        .new(action: LockedFavoriteAction(source: .timeline)), // FORK(locked-albums)
         .new(action: LockedAlbumAddAction(source: .timeline)), // FORK(locked-albums)
         .new(action: DownloadAction(source: .timeline)),
         .new(action: LockedTrashAction(source: .timeline)), // FORK(locked-albums): own trash instead of Delete

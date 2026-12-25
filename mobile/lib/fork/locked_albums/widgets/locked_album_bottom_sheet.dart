@@ -26,6 +26,7 @@ class LockedAlbumBottomSheet extends StatelessWidget {
         const .new(action: AssetDebugAction(source: ActionSource.timeline)),
         const .new(action: ShareAction(source: ActionSource.timeline)),
         .new(action: LockedAlbumRemoveAction(source: ActionSource.timeline, albumId: albumId)),
+        const .new(action: LockedFavoriteAction(source: ActionSource.timeline)),
         const .new(action: LockedAlbumAddAction(source: ActionSource.timeline)),
         const .new(action: DownloadAction(source: ActionSource.timeline)),
         const .new(action: LockedTrashAction(source: ActionSource.timeline)),

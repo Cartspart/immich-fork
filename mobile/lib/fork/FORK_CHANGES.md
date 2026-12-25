@@ -720,3 +720,14 @@ Locked photos cannot be put in server albums, so the app keeps its own albums fo
   `infrastructure/repositories/remote_asset.repository.dart`, `services/action.service.dart`,
   `presentation/pages/locked_folder.page.dart`, the two selection bars, the viewer bottom bar, and two surfaces appended to
   `TimelineViewSurface` (`lockedUnsorted`, `lockedTrash`).
+
+### locked-albums: library-style home, favorites, size sort
+
+- **Home** looks like the Library tab: full-width capsule buttons (Favorites, Trash) above the grid of Recents, Unsorted and
+  the private albums (the Trash tile moved into a capsule).
+- **Favorites** are stored exactly like an album (same description, same sync, checksums only) under the reserved id
+  `kLockedFavoritesId`; they are never listed as an album and do not count as "sorted" for Unsorted. The heart
+  (`LockedFavoriteAction`, toggles "Favorite"/"Unfavorite") is in the locked folder's selection bar, a private album's bar
+  and the viewer's bottom bar. The Favorites screen is the album screen with that id.
+- **Size sorts** (largest / smallest first) are now offered in private albums, Favorites and Unsorted: the SQL-sorted
+  locked query is filtered by checksum with `checksumFilteredQuery(..., keepOrder: true)`, which keeps the upstream order.

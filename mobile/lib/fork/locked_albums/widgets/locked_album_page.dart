@@ -5,6 +5,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/fork/locked_albums/data/checksum_filtered_query.dart';
 import 'package:immich_mobile/fork/locked_albums/data/locked_album_service.dart';
 import 'package:immich_mobile/fork/locked_albums/logic/locked_album_logic.dart';
+import 'package:immich_mobile/fork/locked_albums/model/locked_album_models.dart';
 import 'package:immich_mobile/fork/locked_albums/widgets/locked_album_bottom_sheet.dart';
 import 'package:immich_mobile/fork/locked_albums/widgets/locked_albums_page.dart';
 import 'package:immich_mobile/fork/privacy/recents_guard.dart';
@@ -25,8 +26,9 @@ class LockedAlbumPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final view = ref.watch(lockedAlbumsProvider).valueOrNull;
     final album = view?.byId(albumId);
-    final label = lockedAlbumLabel(albumId, view?.names ?? const {});
-    if (view != null && album == null) {
+    final isFavorites = albumId == kLockedFavoritesId;
+    final label = isFavorites ? 'Favorites' : lockedAlbumLabel(albumId, view?.names ?? const {});
+    if (view != null && album == null && !isFavorites) {
       // Deleted (here or from another phone).
       return const RecentsGuard(child: Scaffold(body: Center(child: Text('This album no longer exists.'))));
     }
@@ -44,6 +46,8 @@ class LockedAlbumPage extends ConsumerWidget {
               ref,
               TimelineViewSurface.lockedAlbum,
               (repo, by) => checksumFilteredQuery(repo.locked(user.id, by), members),
+              sqlSorted: (queries, sort) =>
+                  checksumFilteredQuery(queries.locked(user.id, sort), members, keepOrder: true), // size sorts etc.
             );
             ref.onDispose(service.dispose);
             return service;
@@ -51,12 +55,14 @@ class LockedAlbumPage extends ConsumerWidget {
         ],
         child: checksums.isEmpty
             ? Scaffold(
-                appBar: AppBar(title: Text(label), actions: [_menuButton(context, ref, label)]),
-                body: const Center(
+                appBar: AppBar(title: Text(label), actions: [if (!isFavorites) _menuButton(context, ref, label)]),
+                body: Center(
                   child: Padding(
-                    padding: EdgeInsets.all(32),
+                    padding: const EdgeInsets.all(32),
                     child: Text(
-                      'This album is empty.\nOpen the locked folder, select photos and choose "Add to private album".',
+                      isFavorites
+                          ? 'No favorites yet.\nTap the heart on a photo in the locked folder.'
+                          : 'This album is empty.\nOpen the locked folder, select photos and choose "Add to private album".',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -66,7 +72,7 @@ class LockedAlbumPage extends ConsumerWidget {
                 appBar: MesmerizingSliverAppBar(
                   title: label,
                   viewSurface: TimelineViewSurface.lockedAlbum,
-                  extraActions: [_menuButton(context, ref, label)],
+                  extraActions: [if (!isFavorites) _menuButton(context, ref, label)],
                 ),
                 bottomSheet: LockedAlbumBottomSheet(albumId: albumId),
               ),

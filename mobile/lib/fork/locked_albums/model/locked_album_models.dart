@@ -11,6 +11,9 @@ const String _descriptionHeader = 'Index data for the app. Safe to ignore, pleas
 ///
 /// Privacy rule: the album's **name is never stored here or on the server**. Only a random, meaningless [id] and the
 /// checksums (hashes) of its photos are kept; names live in a separate, local-only setting.
+/// The reserved id of the favorites list. It is stored like an album (same description, same sync) but is not shown as one.
+const kLockedFavoritesId = 'favorites0000';
+
 class LockedAlbum {
   final String id;
   final int createdMs;

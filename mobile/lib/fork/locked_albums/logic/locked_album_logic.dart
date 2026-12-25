@@ -19,7 +19,7 @@ String lockedAlbumLabel(String id, Map<String, String> names) {
 }
 
 List<LockedAlbum> sortLockedAlbums(List<LockedAlbum> albums, Map<String, String> names, LockedAlbumSort sort) {
-  final sorted = [...albums];
+  final sorted = [for (final a in albums) if (a.id != kLockedFavoritesId) a];
   sorted.sort((a, b) {
     final int c = switch (sort.field) {
       LockedAlbumSortField.name => lockedAlbumLabel(a.id, names).toLowerCase().compareTo(lockedAlbumLabel(b.id, names).toLowerCase()),
@@ -70,7 +70,7 @@ const kLockedTrashDays = 30;
 
 /// Locked photos that are in no private album (the "Unsorted" auto album).
 Set<String> unsortedChecksums(Set<String> live, Iterable<LockedAlbum> albums) {
-  final sorted = <String>{for (final a in albums) ...a.checksums};
+  final sorted = <String>{for (final a in albums) if (a.id != kLockedFavoritesId) ...a.checksums};
   return live.difference(sorted);
 }
 
@@ -87,3 +87,19 @@ int lockedTrashDaysLeft(DateTime trashedAt, DateTime now) {
 /// Whether the locked folder must ask for the PIN again after the app was in the background since [leftAt].
 bool lockedFolderTimedOut(DateTime leftAt, DateTime now, {Duration limit = const Duration(minutes: 5)}) =>
     now.isBefore(leftAt) || now.difference(leftAt) >= limit;
+
+/// The favorites list (an album with a reserved id) after adding or removing [checksums].
+List<LockedAlbum> setLockedFavorite(List<LockedAlbum> albums, Set<String> checksums, bool favorite, int nowMs) {
+  final exists = albums.any((a) => a.id == kLockedFavoritesId);
+  if (!exists) {
+    return favorite
+        ? [...albums, LockedAlbum(id: kLockedFavoritesId, createdMs: nowMs, checksums: checksums)]
+        : albums;
+  }
+  return [
+    for (final a in albums)
+      a.id != kLockedFavoritesId
+          ? a
+          : a.withChecksums(favorite ? {...a.checksums, ...checksums} : a.checksums.difference(checksums)),
+  ];
+}

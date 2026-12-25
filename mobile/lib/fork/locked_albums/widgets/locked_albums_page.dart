@@ -16,7 +16,7 @@ import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart'
 
 /// FORK(locked-albums): the albums of the locked folder (create, sort, open, rename, delete).
 ///
-/// It is the home of the locked folder: the auto albums (Recents, Unsorted, Trash) come first, then the private albums.
+/// It is the home of the locked folder: the Favorites and Trash capsules, then the auto albums (Recents, Unsorted) and the private albums.
 class LockedAlbumsPage extends ConsumerStatefulWidget {
   const LockedAlbumsPage({super.key});
 
@@ -77,21 +77,49 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
             ),
           ],
         ),
-        body: GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 14,
-            crossAxisSpacing: 12,
-            childAspectRatio: 0.82,
-          ),
-          itemCount: albums.length + 3,
-          itemBuilder: (context, i) => switch (i) {
-            0 => _recentsTile(context),
-            1 => _unsortedTile(context),
-            2 => _trashTile(context),
-            _ => _AlbumTile(album: albums[i - 3], names: view.names),
-          },
+        body: Column(
+          children: [
+            // Like the Library tab: wide capsule buttons above the albums
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _Capsule(
+                      icon: Icons.favorite_border_rounded,
+                      label: 'Favorites',
+                      onTap: () => _open(context, const LockedAlbumPage(albumId: kLockedFavoritesId)),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _Capsule(
+                      icon: Icons.delete_outline,
+                      label: 'Trash',
+                      onTap: () => _open(context, const LockedTrashPage()),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: GridView.builder(
+                padding: const EdgeInsets.all(12),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 0.82,
+                ),
+                itemCount: albums.length + 2,
+                itemBuilder: (context, i) => switch (i) {
+                  0 => _recentsTile(context),
+                  1 => _unsortedTile(context),
+                  _ => _AlbumTile(album: albums[i - 2], names: view.names),
+                },
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -117,17 +145,6 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
       cover: ref.watch(lockedUnsortedCoverProvider).valueOrNull,
       icon: Icons.inbox_outlined,
       onTap: () => _open(context, const LockedTimelinePage(kind: LockedAutoAlbum.unsorted)),
-    );
-  }
-
-  Widget _trashTile(BuildContext context) {
-    final trashed = ref.watch(lockedTrashedProvider).valueOrNull;
-    return _TileFrame(
-      label: 'Trash',
-      count: trashed?.length,
-      cover: trashed == null || trashed.isEmpty ? null : trashed.first,
-      icon: Icons.delete_outline,
-      onTap: () => _open(context, const LockedTrashPage()),
     );
   }
 
@@ -253,6 +270,38 @@ class _TileFrame extends StatelessWidget {
           Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
           Text(count == null ? ' ' : '$count photos', style: Theme.of(context).textTheme.bodySmall),
         ],
+      ),
+    );
+  }
+}
+
+class _Capsule extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _Capsule({required this.icon, required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 20),
+              const SizedBox(width: 8),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
       ),
     );
   }

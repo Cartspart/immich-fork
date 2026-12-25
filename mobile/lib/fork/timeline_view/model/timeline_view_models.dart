@@ -109,7 +109,11 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
       TimelineSortField.modified,
       TimelineSortField.modifiedOldest,
     },
-    TimelineViewSurface.main || TimelineViewSurface.album || TimelineViewSurface.lockedFolder => const {
+    TimelineViewSurface.main ||
+    TimelineViewSurface.album ||
+    TimelineViewSurface.lockedFolder ||
+    TimelineViewSurface.lockedAlbum ||
+    TimelineViewSurface.lockedUnsorted => const {
       TimelineSortField.taken,
       TimelineSortField.takenOldest,
       TimelineSortField.modified,
