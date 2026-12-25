@@ -254,3 +254,33 @@ final lockedAlbumCoverProvider = FutureProvider.family.autoDispose<RemoteAsset?,
   final checksums = ref.watch(lockedAlbumChecksumsProvider(albumId));
   return ref.read(lockedAlbumsProvider.notifier).cover(checksums);
 });
+
+/// FORK(locked-albums): the checksums of an album (or of every private album) as they are *now*, plus a stream that fires
+/// when they change. Lets a screen update in place instead of rebuilding its timeline service.
+class LiveChecksums {
+  final Set<String> Function() current;
+  final Stream<void> changes;
+
+  const LiveChecksums(this.current, this.changes);
+}
+
+LiveChecksums liveChecksums(Ref ref, Set<String> Function(LockedAlbumsView view) pick) {
+  final controller = StreamController<void>.broadcast();
+  ref.onDispose(controller.close);
+  ref.listen<AsyncValue<LockedAlbumsView>>(lockedAlbumsProvider, (previous, next) {
+    final after = next.valueOrNull;
+    if (after == null) {
+      return;
+    }
+    final before = previous?.valueOrNull;
+    final a = before == null ? null : pick(before);
+    final b = pick(after);
+    if (a == null || a.length != b.length || !a.containsAll(b)) {
+      controller.add(null);
+    }
+  });
+  return LiveChecksums(() {
+    final view = ref.read(lockedAlbumsProvider).valueOrNull;
+    return view == null ? const <String>{} : pick(view);
+  }, controller.stream);
+}

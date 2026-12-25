@@ -758,3 +758,11 @@ mistaken for the edge "back" swipe. Causes found and fixed (upstream hooks marke
   instead of ignored (the latest position wins).
 - **Swipe momentum.** Round 1 made a cancelled long press (which happens on every normal swipe) run the "drag ended" code:
   a grid rebuild plus a platform call per swipe. It now only runs when a drag actually started.
+
+#### locked-albums: Unsorted / album screens update in place
+
+Adding a photo to a private album used to rebuild the whole timeline service of the Unsorted (and album) screen, because
+the checksum set was `watch`ed inside the service provider: the grid jumped to the top, the selection looked stale and an
+open full-screen viewer was left on a dead service (stuck loading, old photo on swipe back). The membership is now live
+(`liveChecksums`, `LiveChecksums`): `checksumFilteredQuery` recomputes its buckets on the *same* service when an album
+changes, like a photo that was trashed, so scroll position, selection handling and the viewer behave normally.

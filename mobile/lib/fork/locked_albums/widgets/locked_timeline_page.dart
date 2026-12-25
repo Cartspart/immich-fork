@@ -44,8 +44,10 @@ class LockedTimelinePage extends ConsumerWidget {
                     filteredSql: (queries, sort, filter) => queries.locked(user.id, sort, filter: filter),
                   )
                 : () {
-                    final albums = ref.watch(lockedAlbumsProvider.select((v) => v.valueOrNull?.albums)) ?? const [];
-                    final all = {for (final a in albums) if (a.id != kLockedFavoritesId) ...a.checksums};
+                    final all = liveChecksums(
+                      ref,
+                      (v) => {for (final a in v.albums) if (a.id != kLockedFavoritesId) ...a.checksums},
+                    );
                     return createTimelineViewService(
                       ref,
                       surface,

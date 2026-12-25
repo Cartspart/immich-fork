@@ -41,7 +41,7 @@ class LockedAlbumPage extends ConsumerWidget {
             if (user == null) {
               throw Exception('User must be logged in to access locked folder');
             }
-            final members = ref.watch(lockedAlbumChecksumsProvider(albumId));
+            final members = liveChecksums(ref, (v) => v.byId(albumId)?.checksums ?? const {});
             final service = createTimelineViewService(
               ref,
               TimelineViewSurface.lockedAlbum,
