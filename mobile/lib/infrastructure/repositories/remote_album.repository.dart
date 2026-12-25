@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:immich_mobile/fork/backup_exclusions/model/backup_exclusion_models.dart'; // FORK(backup-exclusions)
+import 'package:immich_mobile/fork/locked_albums/model/locked_album_models.dart'; // FORK(locked-albums)
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/remote/album.drift.dart';
@@ -57,6 +58,8 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
     ]);
     // FORK(backup-exclusions): the hidden album that mirrors the "do not back up" list is never listed.
     query.where(_db.remoteAlbumEntity.name.equals(kExclusionAlbumName).not());
+    // FORK(locked-albums): same for the hidden album that mirrors the private albums.
+    query.where(_db.remoteAlbumEntity.name.equals(kLockedAlbumsMirrorName).not());
     query
       ..addColumns([assetCount])
       ..addColumns([_db.userEntity.name, _db.userEntity.id])

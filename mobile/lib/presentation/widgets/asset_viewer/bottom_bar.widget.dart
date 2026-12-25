@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/fork/locked_albums/locked_album.actions.dart'; // FORK(locked-albums)
 import 'package:immich_mobile/fork/video_edit/video_edit.action.dart'; // FORK(video-edit)
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
@@ -55,6 +56,9 @@ class ViewerBottomBar extends ConsumerWidget {
       ..._actionColumnButtons(context, ref, const [RestoreAction(source: .viewer), ShareAction(source: .viewer)]),
       // FORK(video-edit): between Share and Add to; also in the private view, not in the trash
       if (!isInTrash) ..._actionColumnButtons(context, ref, const [VideoEditAction(source: .viewer)]),
+
+      // FORK(locked-albums): in the locked folder, "Add to private album" takes the place of "Add to"
+      if (isInLockedView && !isInTrash) ..._actionColumnButtons(context, ref, const [LockedAlbumAddAction(source: .viewer)]),
 
       if (!isInLockedView) ...[
         if (!isInTrash) ...[

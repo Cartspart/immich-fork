@@ -84,6 +84,9 @@ enum TimelineViewSurface {
 
   /// The virtual "Recents" album of the "On this device" screen (appended: names are persisted, never reorder).
   recents,
+
+  /// FORK(locked-albums): one album of the locked folder (appended: names are persisted, never reorder).
+  lockedAlbum,
 }
 
 extension TimelineViewSurfaceSorts on TimelineViewSurface {

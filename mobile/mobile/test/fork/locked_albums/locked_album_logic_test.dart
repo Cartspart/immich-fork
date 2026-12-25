@@ -1,0 +1,44 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/fork/locked_albums/logic/locked_album_logic.dart';
+import 'package:immich_mobile/fork/locked_albums/model/locked_album_models.dart';
+
+void main() {
+  const a = LockedAlbum(id: 'aaaa1111bbbb', createdMs: 10, checksums: {'x', 'y'});
+  const b = LockedAlbum(id: 'cccc2222dddd', createdMs: 20, checksums: {'z'});
+
+  test('the server description never contains a name', () {
+    final text = encodeLockedDescription([a, b]);
+    expect(text.contains('Holiday'), isFalse);
+    final back = decodeLockedDescription(text);
+    expect(back.length, 2);
+    expect(back.first.checksums, {'x', 'y'});
+    expect(back.last.createdMs, 20);
+  });
+
+  test('unreadable descriptions give nothing', () {
+    expect(decodeLockedDescription(null), isEmpty);
+    expect(decodeLockedDescription('hello'), isEmpty);
+    expect(decodeLockedDescription('{broken'), isEmpty);
+  });
+
+  test('add, remove and merge', () {
+    final added = addToAlbums([a, b], {'cccc2222dddd'}, ['x', 'q']);
+    expect(added.last.checksums, {'z', 'x', 'q'});
+    expect(added.first.checksums, {'x', 'y'});
+    expect(removeFromAlbum(added, 'aaaa1111bbbb', {'x'}).first.checksums, {'y'});
+    final merged = mergeLockedAlbums([a], [const LockedAlbum(id: 'aaaa1111bbbb', createdMs: 10, checksums: {'w'}), b]);
+    expect(merged.length, 2);
+    expect(merged.firstWhere((e) => e.id == 'aaaa1111bbbb').checksums, {'x', 'y', 'w'});
+    expect(sameLockedAlbums([a, b], [b, a]), isTrue);
+    expect(sameLockedAlbums([a], [b]), isFalse);
+  });
+
+  test('labels and sorting', () {
+    final names = {'aaaa1111bbbb': 'Zebra', 'cccc2222dddd': 'apple'};
+    expect(lockedAlbumLabel('eeee5555ffff', names), 'Private album eeee');
+    expect(sortLockedAlbums([a, b], names, const LockedAlbumSort(LockedAlbumSortField.name, true)).first.id, 'cccc2222dddd');
+    expect(sortLockedAlbums([a, b], names, const LockedAlbumSort(LockedAlbumSortField.count, false)).first.id, 'aaaa1111bbbb');
+    expect(sortLockedAlbums([a, b], names, LockedAlbumSort.defaults).first.id, 'cccc2222dddd');
+    expect(newLockedAlbumId().length, 12);
+  });
+}

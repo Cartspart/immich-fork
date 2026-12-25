@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:immich_mobile/fork/locked_albums/locked_album.actions.dart'; // FORK(locked-albums)
 import 'package:immich_mobile/presentation/actions/action.widget.dart';
 import 'package:immich_mobile/presentation/actions/asset_debug.action.dart';
 import 'package:immich_mobile/presentation/actions/delete.action.dart';
@@ -19,6 +20,7 @@ class LockedFolderBottomSheet extends StatelessWidget {
       actions: <ActionColumnButton>[
         .new(action: AssetDebugAction(source: .timeline)),
         .new(action: ShareAction(source: .timeline)),
+        .new(action: LockedAlbumAddAction(source: .timeline)), // FORK(locked-albums)
         .new(action: DownloadAction(source: .timeline)),
         .new(action: DeleteAction(source: .timeline)),
         .new(action: LockAction(source: .timeline)),

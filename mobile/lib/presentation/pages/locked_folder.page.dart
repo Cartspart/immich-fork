@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/fork/timeline_view/model/timeline_view_models.dart'; // FORK(timeline-view)
 import 'package:immich_mobile/fork/timeline_view/providers/timeline_view_services.dart'; // FORK(timeline-view)
@@ -14,6 +14,7 @@ import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/widgets/common/mesmerizing_sliver_app_bar.dart';
 import 'package:immich_mobile/fork/privacy/recents_guard.dart'; // FORK(recents-guard)
+import 'package:immich_mobile/fork/locked_albums/widgets/locked_albums_page.dart'; // FORK(locked-albums)
 
 @RoutePage()
 class LockedFolderPage extends ConsumerStatefulWidget {
@@ -74,7 +75,20 @@ class _LockedFolderPageState extends ConsumerState<LockedFolderPage> with Widget
           : PopScope(
               onPopInvokedWithResult: (didPop, _) => didPop ? ref.read(authProvider.notifier).lockPinCode() : null,
               child: Timeline(
-                appBar: MesmerizingSliverAppBar(title: context.t.locked_folder, viewSurface: TimelineViewSurface.lockedFolder),
+                appBar: MesmerizingSliverAppBar(
+                  title: context.t.locked_folder,
+                  viewSurface: TimelineViewSurface.lockedFolder,
+                  // FORK(locked-albums): the private albums
+                  extraActions: [
+                    IconButton(
+                      tooltip: 'Private albums',
+                      icon: const Icon(Icons.photo_album_outlined),
+                      onPressed: () => unawaited(
+                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LockedAlbumsPage())),
+                      ),
+                    ),
+                  ],
+                ),
                 bottomSheet: const LockedFolderBottomSheet(),
               ),
             ),

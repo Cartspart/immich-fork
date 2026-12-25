@@ -12,12 +12,15 @@ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 
 class MesmerizingSliverAppBar extends ConsumerStatefulWidget {
-  const MesmerizingSliverAppBar({super.key, required this.title, this.viewSurface}); // FORK(timeline-view): viewSurface
+  const MesmerizingSliverAppBar({super.key, required this.title, this.viewSurface, this.extraActions}); // FORK(timeline-view): viewSurface
 
   final String title;
 
   /// FORK(timeline-view): when set, the group/sort buttons for that screen are shown in the app bar.
   final TimelineViewSurface? viewSurface;
+
+  /// FORK(locked-albums): extra buttons before the group/sort buttons.
+  final List<Widget>? extraActions;
   @override
   ConsumerState<MesmerizingSliverAppBar> createState() => _MesmerizingSliverAppBarState();
 }
@@ -53,7 +56,7 @@ class _MesmerizingSliverAppBarState extends ConsumerState<MesmerizingSliverAppBa
       snap: false,
       elevation: 0,
       // FORK(timeline-view): group/sort buttons
-      actions: [if (widget.viewSurface != null) TimelineViewButtons(surface: widget.viewSurface!, followAlbumAppBarStyle: true)],
+      actions: [...?widget.extraActions, if (widget.viewSurface != null) TimelineViewButtons(surface: widget.viewSurface!, followAlbumAppBarStyle: true)],
       leading: hideWhenSelecting(
         IconButton(
           icon: Icon(

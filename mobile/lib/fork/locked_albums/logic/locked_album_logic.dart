@@ -1,0 +1,66 @@
+import 'dart:math' show Random;
+
+import 'package:immich_mobile/fork/locked_albums/model/locked_album_models.dart';
+
+/// A random id with no meaning (it is what the server sees instead of a name).
+String newLockedAlbumId([Random? random]) {
+  final r = random ?? Random.secure();
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  return List.generate(12, (_) => chars[r.nextInt(chars.length)]).join();
+}
+
+/// What to show for an album: its local name, or a neutral placeholder (on a phone that never had the name).
+String lockedAlbumLabel(String id, Map<String, String> names) {
+  final name = names[id]?.trim();
+  if (name != null && name.isNotEmpty) {
+    return name;
+  }
+  return 'Private album ${id.substring(0, id.length < 4 ? id.length : 4)}';
+}
+
+List<LockedAlbum> sortLockedAlbums(List<LockedAlbum> albums, Map<String, String> names, LockedAlbumSort sort) {
+  final sorted = [...albums];
+  sorted.sort((a, b) {
+    final int c = switch (sort.field) {
+      LockedAlbumSortField.name => lockedAlbumLabel(a.id, names).toLowerCase().compareTo(lockedAlbumLabel(b.id, names).toLowerCase()),
+      LockedAlbumSortField.count => a.checksums.length.compareTo(b.checksums.length),
+      LockedAlbumSortField.created => a.createdMs.compareTo(b.createdMs),
+    };
+    final ordered = sort.ascending ? c : -c;
+    return ordered != 0 ? ordered : a.id.compareTo(b.id);
+  });
+  return sorted;
+}
+
+/// [albums] with [checksums] added to every album whose id is in [albumIds].
+List<LockedAlbum> addToAlbums(List<LockedAlbum> albums, Set<String> albumIds, Iterable<String> checksums) => [
+  for (final a in albums) albumIds.contains(a.id) ? a.withChecksums({...a.checksums, ...checksums}) : a,
+];
+
+List<LockedAlbum> removeFromAlbum(List<LockedAlbum> albums, String albumId, Set<String> checksums) => [
+  for (final a in albums) a.id == albumId ? a.withChecksums(a.checksums.difference(checksums)) : a,
+];
+
+/// Reading the server copy on a new install: albums from both sides are kept, photos of albums on both are united.
+List<LockedAlbum> mergeLockedAlbums(List<LockedAlbum> local, List<LockedAlbum> server) {
+  final byId = {for (final a in server) a.id: a};
+  for (final a in local) {
+    final other = byId[a.id];
+    byId[a.id] = other == null ? a : a.withChecksums({...a.checksums, ...other.checksums});
+  }
+  return byId.values.toList();
+}
+
+bool sameLockedAlbums(List<LockedAlbum> a, List<LockedAlbum> b) {
+  if (a.length != b.length) {
+    return false;
+  }
+  final byId = {for (final x in b) x.id: x};
+  for (final x in a) {
+    final y = byId[x.id];
+    if (y == null || y.createdMs != x.createdMs || y.checksums.length != x.checksums.length || !y.checksums.containsAll(x.checksums)) {
+      return false;
+    }
+  }
+  return true;
+}
