@@ -42,4 +42,26 @@ void main() {
     expect(sortLockedAlbums([a, b], names, LockedAlbumSort.defaults).first.id, 'cccc2222dddd');
     expect(newLockedAlbumId().length, 12);
   });
+
+  test('unsorted = live locked photos that are in no album', () {
+    expect(unsortedChecksums({'x', 'y', 'z', 'w'}, [a]), {'z', 'w'});
+    expect(unsortedChecksums({'x'}, const []), {'x'});
+    expect(unsortedChecksums(const {}, [a, b]), isEmpty);
+  });
+
+  test('locked trash keeps photos 30 days', () {
+    final t = DateTime(2026, 1, 1);
+    expect(lockedTrashExpired(t, DateTime(2026, 1, 30)), isFalse);
+    expect(lockedTrashExpired(t, DateTime(2026, 1, 31)), isTrue);
+    expect(lockedTrashExpired(t, DateTime(2025, 12, 1)), isFalse); // clock set back
+    expect(lockedTrashDaysLeft(t, DateTime(2026, 1, 11)), 20);
+    expect(lockedTrashDaysLeft(t, DateTime(2026, 3, 1)), 0);
+  });
+
+  test('the locked folder stays open for 5 minutes away', () {
+    final t = DateTime(2026, 1, 1, 12);
+    expect(lockedFolderTimedOut(t, t.add(const Duration(minutes: 4, seconds: 59))), isFalse);
+    expect(lockedFolderTimedOut(t, t.add(const Duration(minutes: 5))), isTrue);
+    expect(lockedFolderTimedOut(t, t.subtract(const Duration(minutes: 1))), isTrue);
+  });
 }

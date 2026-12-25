@@ -698,3 +698,25 @@ Locked photos cannot be put in server albums, so the app keeps its own albums fo
   `presentation/pages/locked_folder.page.dart`, `presentation/widgets/bottom_sheet/locked_folder_bottom_sheet.widget.dart`,
   `presentation/widgets/asset_viewer/bottom_bar.widget.dart`, `infrastructure/repositories/remote_album.repository.dart`
   (hides the index album), `fork/timeline_view/model/timeline_view_models.dart` (new surface `lockedAlbum`, appended).
+
+### locked-albums: album home, auto albums, 5-minute resume and the locked trash
+
+- **Opens on the album list.** The locked folder now opens on the album list (`widgets/locked_albums_page.dart`). Three auto
+  tiles come first: **Recents** (every locked photo, the old locked timeline, surface `lockedFolder`), **Unsorted** (locked
+  photos in no private album, surface `lockedUnsorted`, `checksumFilteredQuery(..., invert: true)`) and **Trash**. Then the
+  private albums. Counts only count photos that are not trashed.
+- **Stays open for 5 minutes.** Going to the background only records the time; coming back after 5 minutes (or a clock set
+  back) re-locks the PIN and leaves the folder. Closing the app always re-locks (the PIN state is in memory). The screen is
+  still blanked while away. Logic: `lockedFolderTimedOut`.
+- **Locked trash** (`widgets/locked_trash_page.dart`, `data/locked_trash_service.dart`, `locked_trash.actions.dart`).
+  Locked photos = remote assets with visibility `locked`; trashed = `deleted_at` set (a normal server trash, so it is
+  reversible). "Trash" replaces "Delete" in the locked folder's selection bars and the viewer's bottom bar. Album membership
+  (checksums) is untouched by trashing, so **Restore** puts photos back into their old private albums. **Delete** (confirm)
+  removes them for good and forgets their checksums in every album. Photos older than 30 days are deleted when the locked
+  folder opens (`purgeExpiredLockedTrash`; the server's own trash retention also applies).
+- **Separate from the regular Trash.** The regular Trash hides locked photos (`TimelineRepository.trash`), and its
+  "Empty trash" / "Restore all" skip them (`ActionService`, `RemoteAssetRepository.trashedIds`).
+- Hooks (`FORK(locked-albums)`): `infrastructure/repositories/timeline.repository.dart` (`trash` filter, new `lockedTrash`),
+  `infrastructure/repositories/remote_asset.repository.dart`, `services/action.service.dart`,
+  `presentation/pages/locked_folder.page.dart`, the two selection bars, the viewer bottom bar, and two surfaces appended to
+  `TimelineViewSurface` (`lockedUnsorted`, `lockedTrash`).

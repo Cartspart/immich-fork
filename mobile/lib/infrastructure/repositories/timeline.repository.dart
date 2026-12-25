@@ -329,10 +329,22 @@ class TimelineRepository extends DatabaseAccessor<Drift> with $TimelineRepositor
   );
 
   TimelineQuery trash(String userId, GroupAssetsBy groupBy) => _remoteQueryBuilder(
-    filter: (row) => row.deletedAt.isNotNull() & row.ownerId.equals(userId),
+    // FORK(locked-albums): the locked folder has its own trash, so its photos are not listed here
+    filter: (row) =>
+        row.deletedAt.isNotNull() &
+        row.ownerId.equals(userId) &
+        row.visibility.equalsValue(AssetVisibility.locked).not(),
     groupBy: groupBy,
     origin: TimelineOrigin.trash,
     joinLocal: true,
+  );
+
+  /// FORK(locked-albums): trashed photos of the locked folder (shown in the locked folder's own trash).
+  TimelineQuery lockedTrash(String userId, GroupAssetsBy groupBy) => _remoteQueryBuilder(
+    filter: (row) =>
+        row.deletedAt.isNotNull() & row.ownerId.equals(userId) & row.visibility.equalsValue(AssetVisibility.locked),
+    groupBy: groupBy,
+    origin: TimelineOrigin.trash,
   );
 
   TimelineQuery archived(String userId, GroupAssetsBy groupBy) => _remoteQueryBuilder(

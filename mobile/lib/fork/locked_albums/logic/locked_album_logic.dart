@@ -64,3 +64,26 @@ bool sameLockedAlbums(List<LockedAlbum> a, List<LockedAlbum> b) {
   }
   return true;
 }
+
+/// FORK(locked-albums): how long a photo stays in the locked folder's trash.
+const kLockedTrashDays = 30;
+
+/// Locked photos that are in no private album (the "Unsorted" auto album).
+Set<String> unsortedChecksums(Set<String> live, Iterable<LockedAlbum> albums) {
+  final sorted = <String>{for (final a in albums) ...a.checksums};
+  return live.difference(sorted);
+}
+
+/// Whether a photo trashed at [trashedAt] is past the 30 days (a clock set back never expires anything).
+bool lockedTrashExpired(DateTime trashedAt, DateTime now) =>
+    now.isAfter(trashedAt) && now.difference(trashedAt) >= const Duration(days: kLockedTrashDays);
+
+/// Days left before a photo trashed at [trashedAt] is deleted for good.
+int lockedTrashDaysLeft(DateTime trashedAt, DateTime now) {
+  final used = now.isAfter(trashedAt) ? now.difference(trashedAt).inDays : 0;
+  return (kLockedTrashDays - used).clamp(0, kLockedTrashDays);
+}
+
+/// Whether the locked folder must ask for the PIN again after the app was in the background since [leftAt].
+bool lockedFolderTimedOut(DateTime leftAt, DateTime now, {Duration limit = const Duration(minutes: 5)}) =>
+    now.isBefore(leftAt) || now.difference(leftAt) >= limit;

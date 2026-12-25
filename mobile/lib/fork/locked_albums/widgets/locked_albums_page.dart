@@ -2,17 +2,39 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/fork/locked_albums/data/locked_album_service.dart';
 import 'package:immich_mobile/fork/locked_albums/logic/locked_album_logic.dart';
 import 'package:immich_mobile/fork/locked_albums/model/locked_album_models.dart';
 import 'package:immich_mobile/fork/locked_albums/widgets/locked_album_dialogs.dart';
+import 'package:immich_mobile/fork/locked_albums/data/locked_trash_service.dart';
 import 'package:immich_mobile/fork/locked_albums/widgets/locked_album_page.dart';
+import 'package:immich_mobile/fork/locked_albums/widgets/locked_timeline_page.dart';
+import 'package:immich_mobile/fork/locked_albums/widgets/locked_trash_page.dart';
 import 'package:immich_mobile/fork/privacy/recents_guard.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 
 /// FORK(locked-albums): the albums of the locked folder (create, sort, open, rename, delete).
-class LockedAlbumsPage extends ConsumerWidget {
+///
+/// It is the home of the locked folder: the auto albums (Recents, Unsorted, Trash) come first, then the private albums.
+class LockedAlbumsPage extends ConsumerStatefulWidget {
   const LockedAlbumsPage({super.key});
+
+  @override
+  ConsumerState<LockedAlbumsPage> createState() => _LockedAlbumsPageState();
+}
+
+class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
+  @override
+  void initState() {
+    super.initState();
+    // 30 days in the locked trash is the end: delete what is older.
+    unawaited(Future<void>.microtask(() {
+      if (mounted) {
+        return purgeExpiredLockedTrash(ref);
+      }
+    }));
+  }
 
   static const _sortLabels = {
     LockedAlbumSortField.created: 'Date created',
@@ -21,13 +43,13 @@ class LockedAlbumsPage extends ConsumerWidget {
   };
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final view = ref.watch(lockedAlbumsProvider).valueOrNull ?? const LockedAlbumsView();
     final albums = view.sorted;
     return RecentsGuard(
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Private albums'),
+          title: const Text('Locked folder'),
           actions: [
             PopupMenuButton<LockedAlbumSort>(
               tooltip: 'Sort',
@@ -55,30 +77,62 @@ class LockedAlbumsPage extends ConsumerWidget {
             ),
           ],
         ),
-        body: albums.isEmpty
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Text(
-                    'No private albums yet.\nTap + to make one, then add photos from the locked folder with "Add to private album".',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              )
-            : GridView.builder(
-                padding: const EdgeInsets.all(12),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 0.82,
-                ),
-                itemCount: albums.length,
-                itemBuilder: (context, i) => _AlbumTile(album: albums[i], names: view.names),
-              ),
+        body: GridView.builder(
+          padding: const EdgeInsets.all(12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisSpacing: 14,
+            crossAxisSpacing: 12,
+            childAspectRatio: 0.82,
+          ),
+          itemCount: albums.length + 3,
+          itemBuilder: (context, i) => switch (i) {
+            0 => _recentsTile(context),
+            1 => _unsortedTile(context),
+            2 => _trashTile(context),
+            _ => _AlbumTile(album: albums[i - 3], names: view.names),
+          },
+        ),
       ),
     );
   }
+
+  Widget _recentsTile(BuildContext context) {
+    final live = ref.watch(lockedLiveChecksumsProvider).valueOrNull;
+    return _TileFrame(
+      label: 'Recents',
+      count: live?.length,
+      cover: ref.watch(lockedRecentsCoverProvider).valueOrNull,
+      icon: Icons.access_time_rounded,
+      onTap: () => _open(context, const LockedTimelinePage(kind: LockedAutoAlbum.recents)),
+    );
+  }
+
+  Widget _unsortedTile(BuildContext context) {
+    final live = ref.watch(lockedLiveChecksumsProvider).valueOrNull;
+    final albums = ref.watch(lockedAlbumsProvider.select((v) => v.valueOrNull?.albums)) ?? const [];
+    return _TileFrame(
+      label: 'Unsorted',
+      count: live == null ? null : unsortedChecksums(live, albums).length,
+      cover: ref.watch(lockedUnsortedCoverProvider).valueOrNull,
+      icon: Icons.inbox_outlined,
+      onTap: () => _open(context, const LockedTimelinePage(kind: LockedAutoAlbum.unsorted)),
+    );
+  }
+
+  Widget _trashTile(BuildContext context) {
+    final trashed = ref.watch(lockedTrashedProvider).valueOrNull;
+    return _TileFrame(
+      label: 'Trash',
+      count: trashed?.length,
+      cover: trashed == null || trashed.isEmpty ? null : trashed.first,
+      icon: Icons.delete_outline,
+      onTap: () => _open(context, const LockedTrashPage()),
+    );
+  }
+
+  static void _open(BuildContext context, Widget page) =>
+      unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)));
 
   static String _arrow(LockedAlbumSortField f, bool asc) => switch (f) {
     LockedAlbumSortField.name => asc ? '(A to Z)' : '(Z to A)',
@@ -96,30 +150,15 @@ class _AlbumTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cover = ref.watch(lockedAlbumCoverProvider(album.id)).valueOrNull;
+    final live = ref.watch(lockedLiveChecksumsProvider).valueOrNull;
     final label = lockedAlbumLabel(album.id, names);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return _TileFrame(
+      label: label,
+      count: live == null ? album.checksums.length : album.checksums.intersection(live).length,
+      cover: cover,
+      icon: Icons.photo_album_outlined,
       onTap: () => unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LockedAlbumPage(albumId: album.id)))),
       onLongPress: () => unawaited(_menu(context, ref, label)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: ColoredBox(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: cover == null
-                    ? const Center(child: Icon(Icons.photo_album_outlined, size: 40))
-                    : SizedBox.expand(child: Thumbnail.fromAsset(asset: cover)),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-          Text('${album.checksums.length} photos', style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ),
     );
   }
 
@@ -176,4 +215,45 @@ Future<bool> renameOrDeleteAlbum(BuildContext context, WidgetRef ref, String id,
   }
   await controller.delete(id);
   return true;
+}
+
+/// One tile of the grid: cover, name and number of photos.
+class _TileFrame extends StatelessWidget {
+  final String label;
+  final int? count;
+  final RemoteAsset? cover;
+  final IconData icon;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  const _TileFrame({required this.label, required this.count, required this.cover, required this.icon, required this.onTap, this.onLongPress});
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = this.cover;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: cover == null
+                    ? Center(child: Icon(icon, size: 40))
+                    : SizedBox.expand(child: Thumbnail.fromAsset(asset: cover)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(count == null ? ' ' : '$count photos', style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
 }

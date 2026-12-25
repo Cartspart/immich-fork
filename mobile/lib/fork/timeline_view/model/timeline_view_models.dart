@@ -87,6 +87,12 @@ enum TimelineViewSurface {
 
   /// FORK(locked-albums): one album of the locked folder (appended: names are persisted, never reorder).
   lockedAlbum,
+
+  /// FORK(locked-albums): the "Unsorted" auto album (locked photos in no private album). Appended.
+  lockedUnsorted,
+
+  /// FORK(locked-albums): the locked folder's own trash. Appended.
+  lockedTrash,
 }
 
 extension TimelineViewSurfaceSorts on TimelineViewSurface {
@@ -114,7 +120,7 @@ extension TimelineViewSurfaceSorts on TimelineViewSurface {
       TimelineSortField.sizeSmallest,
     },
     // Only the trash knows when photos were trashed.
-    TimelineViewSurface.trash => const {
+    TimelineViewSurface.trash || TimelineViewSurface.lockedTrash => const {
       TimelineSortField.taken,
       TimelineSortField.takenOldest,
       TimelineSortField.modified,

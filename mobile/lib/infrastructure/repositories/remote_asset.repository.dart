@@ -142,6 +142,20 @@ class RemoteAssetRepository extends DatabaseAccessor<Drift> with $RemoteAssetRep
     });
   }
 
+  /// FORK(locked-albums): ids of this user's trashed photos, [locked] picks the locked folder's trash or the regular one.
+  Future<List<String>> trashedIds(String ownerId, {required bool locked}) async {
+    final query = _db.selectOnly(_db.remoteAssetEntity)
+      ..addColumns([_db.remoteAssetEntity.id])
+      ..where(
+        _db.remoteAssetEntity.deletedAt.isNotNull() &
+            _db.remoteAssetEntity.ownerId.equals(ownerId) &
+            (locked
+                ? _db.remoteAssetEntity.visibility.equalsValue(AssetVisibility.locked)
+                : _db.remoteAssetEntity.visibility.equalsValue(AssetVisibility.locked).not()),
+      );
+    return query.map((row) => row.read(_db.remoteAssetEntity.id)!).get();
+  }
+
   Future<void> emptyTrash(String ownerId) async {
     await _db.remoteAssetEntity.deleteWhere((t) => t.deletedAt.isNotNull() & t.ownerId.equals(ownerId));
   }

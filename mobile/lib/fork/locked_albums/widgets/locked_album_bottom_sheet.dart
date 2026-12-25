@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/fork/locked_albums/locked_album.actions.dart';
+import 'package:immich_mobile/fork/locked_albums/locked_trash.actions.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
 import 'package:immich_mobile/presentation/actions/action.widget.dart';
 import 'package:immich_mobile/presentation/actions/asset_debug.action.dart';
-import 'package:immich_mobile/presentation/actions/delete.action.dart';
 import 'package:immich_mobile/presentation/actions/download.action.dart';
 import 'package:immich_mobile/presentation/actions/lock.action.dart';
 import 'package:immich_mobile/presentation/actions/share.action.dart';
@@ -28,7 +28,7 @@ class LockedAlbumBottomSheet extends StatelessWidget {
         .new(action: LockedAlbumRemoveAction(source: ActionSource.timeline, albumId: albumId)),
         const .new(action: LockedAlbumAddAction(source: ActionSource.timeline)),
         const .new(action: DownloadAction(source: ActionSource.timeline)),
-        const .new(action: DeleteAction(source: ActionSource.timeline)),
+        const .new(action: LockedTrashAction(source: ActionSource.timeline)),
         const .new(action: LockAction(source: ActionSource.timeline)),
       ],
     );

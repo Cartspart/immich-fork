@@ -218,6 +218,11 @@ class LockedAlbumsController extends AsyncNotifier<LockedAlbumsView> {
   Future<void> remove(String albumId, Set<String> checksums) =>
       _commit(removeFromAlbum(_view.albums, albumId, checksums));
 
+  /// Photos deleted for good: forget them in every album.
+  Future<void> forget(Set<String> checksums) => _commit([
+    for (final a in _view.albums) a.withChecksums(a.checksums.difference(checksums)),
+  ]);
+
   Future<void> setSort(LockedAlbumSort sort) async {
     final current = _view;
     state = AsyncData(LockedAlbumsView(albums: current.albums, names: current.names, sort: sort));

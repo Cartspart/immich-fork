@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:immich_mobile/fork/locked_albums/locked_album.actions.dart'; // FORK(locked-albums)
+import 'package:immich_mobile/fork/locked_albums/locked_trash.actions.dart'; // FORK(locked-albums)
 import 'package:immich_mobile/presentation/actions/action.widget.dart';
 import 'package:immich_mobile/presentation/actions/asset_debug.action.dart';
-import 'package:immich_mobile/presentation/actions/delete.action.dart';
 import 'package:immich_mobile/presentation/actions/download.action.dart';
 import 'package:immich_mobile/presentation/actions/lock.action.dart';
 import 'package:immich_mobile/presentation/actions/share.action.dart';
@@ -22,7 +22,7 @@ class LockedFolderBottomSheet extends StatelessWidget {
         .new(action: ShareAction(source: .timeline)),
         .new(action: LockedAlbumAddAction(source: .timeline)), // FORK(locked-albums)
         .new(action: DownloadAction(source: .timeline)),
-        .new(action: DeleteAction(source: .timeline)),
+        .new(action: LockedTrashAction(source: .timeline)), // FORK(locked-albums): own trash instead of Delete
         .new(action: LockAction(source: .timeline)),
       ],
     );
