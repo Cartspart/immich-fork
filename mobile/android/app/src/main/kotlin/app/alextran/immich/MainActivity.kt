@@ -16,6 +16,7 @@ import app.alextran.immich.core.NetworkApiPlugin
 import app.alextran.immich.fork.CopyImageChannel // FORK(copy-image)
 import app.alextran.immich.fork.tailscale.TailscaleChannel // FORK(tailscale)
 import app.alextran.immich.fork.privacy.PrivacyChannel // FORK(recents-guard)
+import app.alextran.immich.fork.touch.TouchEdgeChannel // FORK(touch-guard)
 import app.alextran.immich.fork.videoedit.VideoEditChannel // FORK(video-edit)
 import me.albemala.native_video_player.NativeVideoPlayerPlugin
 import app.alextran.immich.images.LocalImageApi
@@ -41,6 +42,7 @@ class MainActivity : FlutterFragmentActivity() {
     TailscaleChannel.setUp(flutterEngine.dartExecutor.binaryMessenger) // FORK(tailscale)
     VideoEditChannel.setUp(this, flutterEngine.dartExecutor.binaryMessenger) // FORK(video-edit)
     PrivacyChannel.setUp(this, flutterEngine.dartExecutor.binaryMessenger) // FORK(recents-guard)
+    TouchEdgeChannel.setUp(this, flutterEngine.dartExecutor.binaryMessenger) // FORK(touch-guard)
   }
 
   override fun onNewIntent(intent: Intent) {

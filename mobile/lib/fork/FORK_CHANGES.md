@@ -731,3 +731,19 @@ Locked photos cannot be put in server albums, so the app keeps its own albums fo
   and the viewer's bottom bar. The Favorites screen is the album screen with that id.
 - **Size sorts** (largest / smallest first) are now offered in private albums, Favorites and Unsorted: the SQL-sorted
   locked query is filtered by checksum with `checksumFilteredQuery(..., keepOrder: true)`, which keeps the upstream order.
+
+### touch-guard: steadier drag selection on the photo grid
+
+Reported: hold-and-drag selection stopped selecting (while still scrolling), the grid zoomed out mid-drag, and the drag was
+mistaken for the edge "back" swipe. Causes found and fixed (upstream hooks marked `FORK(touch-guard)` in
+`timeline_drag_region.dart`, `timeline_drag_selection.dart`, `timeline_pinch_zoom.dart`):
+- **Selection froze under overlays.** The tile under the finger was found with a hit test, which returns nothing over the
+  scrubber (right edge) and the bottom bar, so the selection stopped there. It now falls back to finding the tile by position.
+- **No selection while auto-scrolling under a resting finger.** The tile under the finger is re-checked on every scroll tick.
+- **Auto-scroll died after the first drag** (a cancelled timer was kept, so the next drag never started a new one) and a
+  touch taken over by the system (cancel) never ended the drag. Both are reset/handled now.
+- **Zoom during a drag.** The pinch recognizer accepted single-finger input and any stray second touch. It now needs two
+  fingers and is off while a drag selection runs (`pinchMayZoom`).
+- **Edge back-swipe.** While dragging, Android is asked (`fork/touch_guard`, `TouchEdgeChannel.kt`, Android 10+) to exclude
+  a strip at both screen edges around the finger from the system back gesture. Android limits this to ~200dp of height per
+  edge, so a hold that *starts* exactly at the screen edge can still be taken by the system.

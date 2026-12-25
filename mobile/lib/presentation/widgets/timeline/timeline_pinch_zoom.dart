@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/fork/touch_guard/touch_guard.dart'; // FORK(touch-guard)
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 
 /// Mapping of pinch to zoom on the timeline grid to the number of columns displayed. Directly drives the `timelineTilesPerRow` setting
@@ -25,6 +26,7 @@ class _TimelinePinchZoomState extends ConsumerState<TimelinePinchZoom> {
   int _perRow = 4;
   double _scaleFactor = 3.0;
   double _baseScaleFactor = 3.0;
+  int _lastPointerCount = 1; // FORK(touch-guard)
 
   @override
   void initState() {
@@ -44,9 +46,18 @@ class _TimelinePinchZoomState extends ConsumerState<TimelinePinchZoom> {
           (_CustomScaleGestureRecognizer scale) {
             scale.onStart = (details) {
               _baseScaleFactor = _scaleFactor;
+              _lastPointerCount = details.pointerCount;
             };
 
             scale.onUpdate = (details) {
+              // FORK(touch-guard): only a real two-finger pinch zooms, never a single finger or a drag selection
+              if (details.pointerCount != _lastPointerCount) {
+                _lastPointerCount = details.pointerCount;
+                _baseScaleFactor = _scaleFactor;
+              }
+              if (!pinchMayZoom(pointerCount: details.pointerCount, dragging: timelineDragActive.value)) {
+                return;
+              }
               final newScaleFactor = math.max(math.min(5.0, _baseScaleFactor * details.scale), 1.0);
               final newPerRow = 7 - newScaleFactor.toInt();
 

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/fork/touch_guard/touch_guard.dart'; // FORK(touch-guard)
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.state.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline_drag_region.dart';
 import 'package:immich_mobile/providers/infrastructure/readonly_mode.provider.dart';
@@ -34,9 +35,11 @@ class _TimelineDragSelectionState extends ConsumerState<TimelineDragSelection> {
       _dragAnchorIndex = index;
       _dragging = true;
     });
+    timelineDragActive.value = true; // FORK(touch-guard): no pinch-zoom during a drag
   }
 
   void _stopDrag() {
+    timelineDragActive.value = false; // FORK(touch-guard)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Update the physics post frame to prevent sudden change in physics on iOS.
       if (mounted) {
@@ -93,6 +96,12 @@ class _TimelineDragSelectionState extends ConsumerState<TimelineDragSelection> {
         _draggedAssets.add(asset);
       }
     }
+  }
+
+  @override
+  void dispose() {
+    timelineDragActive.value = false; // FORK(touch-guard)
+    super.dispose();
   }
 
   @override
