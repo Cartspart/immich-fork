@@ -60,6 +60,7 @@ class RemoteAlbumRepository extends DatabaseAccessor<Drift> with $RemoteAlbumRep
     query.where(_db.remoteAlbumEntity.name.equals(kExclusionAlbumName).not());
     // FORK(locked-albums): same for the hidden album that mirrors the private albums.
     query.where(_db.remoteAlbumEntity.name.equals(kLockedAlbumsMirrorName).not());
+    query.where(_db.remoteAlbumEntity.name.equals(kLockedAlbumsLegacyMirrorName).not());
     query
       ..addColumns([assetCount])
       ..addColumns([_db.userEntity.name, _db.userEntity.id])

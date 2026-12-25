@@ -1,7 +1,10 @@
 import 'dart:convert';
 
 /// Name of the hidden server album whose description mirrors the private albums. It carries no album names.
-const String kLockedAlbumsMirrorName = 'Private index (do not delete)';
+const String kLockedAlbumsMirrorName = 'Album Data (Do not delete)';
+
+/// The name used by builds before this one. Such an album is found, renamed to the new name, and hidden meanwhile.
+const String kLockedAlbumsLegacyMirrorName = 'Private index (do not delete)';
 const String _descriptionHeader = 'Index data for the app. Safe to ignore, please do not edit.';
 
 /// One album of the locked (private) folder.

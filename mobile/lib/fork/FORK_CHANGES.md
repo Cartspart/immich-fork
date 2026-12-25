@@ -681,7 +681,7 @@ Locked photos cannot be put in server albums, so the app keeps its own albums fo
 
 - **What is stored, and where.** Per album: a random meaningless id, a creation time and the **checksums** (hashes) of its photos.
   Locally in the settings table (`fork.locked_albums`) and mirrored to the description of one hidden server album named
-  "Private index (do not delete)" (hidden from album lists like the "not backed up" album), written a few seconds after a change.
+  "Album Data (Do not delete)" (an earlier build called it "Private index (do not delete)"; it is found and renamed automatically; hidden from album lists like the "not backed up" album), written a few seconds after a change.
   **Album names are never stored on the server or in that description**: they live in a local-only setting
   (`fork.locked_albums.names`). A phone that never had a name shows "Private album xxxx" until it is renamed there.
 - **Sync rules.** First run on an install reads the server copy and merges it in. Later, once per app run, the server copy is

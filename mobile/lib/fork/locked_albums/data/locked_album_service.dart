@@ -122,6 +122,18 @@ class LockedAlbumsController extends AsyncNotifier<LockedAlbumsView> {
       if (album.albumName == kLockedAlbumsMirrorName) {
         return album;
       }
+      if (album.albumName == kLockedAlbumsLegacyMirrorName) {
+        // Rename the album an earlier build made. Best effort: it is still found by its old name next time if this fails.
+        try {
+          final user = ref.read(currentUserProvider);
+          if (user != null) {
+            await ref.read(albumApiRepositoryProvider).updateAlbum(album.id, user, name: kLockedAlbumsMirrorName);
+          }
+        } catch (error, stack) {
+          _log.warning('Could not rename the private index album', error, stack);
+        }
+        return album;
+      }
     }
     return null;
   }

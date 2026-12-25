@@ -9,6 +9,7 @@ void main() {
   test('the server description never contains a name', () {
     final text = encodeLockedDescription([a, b]);
     expect(text.contains('Holiday'), isFalse);
+    expect(kLockedAlbumsMirrorName, 'Album Data (Do not delete)');
     final back = decodeLockedDescription(text);
     expect(back.length, 2);
     expect(back.first.checksums, {'x', 'y'});
