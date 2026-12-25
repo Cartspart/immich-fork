@@ -56,6 +56,14 @@ class MultiSelectNotifier extends Notifier<MultiSelectState> {
     state = state.copyWith(selectedAssets: {...state.selectedAssets, asset});
   }
 
+  /// FORK(touch-guard): one state update for a whole drag-selection change (was one per photo, which made dragging laggy).
+  void applyDragSelection({required Set<BaseAsset> remove, required Set<BaseAsset> add}) {
+    if (remove.isEmpty && add.isEmpty) {
+      return;
+    }
+    state = state.copyWith(selectedAssets: {...state.selectedAssets}..removeAll(remove)..addAll(add));
+  }
+
   void deselectAsset(BaseAsset asset) {
     if (!state.selectedAssets.contains(asset)) {
       return;

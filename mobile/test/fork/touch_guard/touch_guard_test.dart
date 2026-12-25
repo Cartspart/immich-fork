@@ -8,4 +8,16 @@ void main() {
     expect(pinchMayZoom(pointerCount: 2, dragging: true), isFalse);
     expect(pinchMayZoom(pointerCount: 3, dragging: false), isTrue);
   });
+
+  test('drag auto-scroll: still in the middle, slow at the zone border, linearly faster to the edge', () {
+    const h = 1000.0;
+    const zone = 0.2;
+    expect(dragAutoScrollSpeed(500, h, zone), 0);
+    expect(dragAutoScrollSpeed(800, h, zone), 0);
+    expect(dragAutoScrollSpeed(801, h, zone), closeTo(kDragScrollMinSpeed, 15));
+    expect(dragAutoScrollSpeed(1000, h, zone), kDragScrollMaxSpeed);
+    expect(dragAutoScrollSpeed(0, h, zone), -kDragScrollMaxSpeed);
+    expect(dragAutoScrollSpeed(100, h, zone), closeTo(-(kDragScrollMinSpeed + kDragScrollMaxSpeed) / 2, 1));
+    expect(dragAutoScrollSpeed(900, h, zone).abs(), lessThan(dragAutoScrollSpeed(950, h, zone).abs()));
+  });
 }

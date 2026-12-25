@@ -747,3 +747,14 @@ mistaken for the edge "back" swipe. Causes found and fixed (upstream hooks marke
 - **Edge back-swipe.** While dragging, Android is asked (`fork/touch_guard`, `TouchEdgeChannel.kt`, Android 10+) to exclude
   a strip at both screen edges around the finger from the system back gesture. Android limits this to ~200dp of height per
   edge, so a hold that *starts* exactly at the screen edge can still be taken by the system.
+
+#### touch-guard, round 2: smooth drag selection and scrolling
+
+- **Auto-scroll** is now per frame (a `Ticker`) instead of a 175 px jump every 50 ms: it starts at 60 px/s when the finger
+  enters the top/bottom 18% zone and grows linearly to 2400 px/s at the very edge (`dragAutoScrollSpeed`), so stopping on
+  the wanted row is easy.
+- **Less lag while dragging.** The selection changes in one state update (`MultiSelectNotifier.applyDragSelection`) instead
+  of one per photo, only the difference to the previous range is applied, and a range outside the loaded window is loaded
+  instead of ignored (the latest position wins).
+- **Swipe momentum.** Round 1 made a cancelled long press (which happens on every normal swipe) run the "drag ended" code:
+  a grid rebuild plus a platform call per swipe. It now only runs when a drag actually started.

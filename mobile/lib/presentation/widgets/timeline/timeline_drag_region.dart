@@ -4,6 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:immich_mobile/fork/touch_guard/touch_guard.dart'; // FORK(touch-guard)
 
@@ -16,7 +17,9 @@ class TimelineDragRegion extends StatefulWidget {
   final void Function(TimelineAssetIndex valueKey)? onAssetEnter;
   final void Function()? onEnd;
   final void Function()? onScrollStart;
-  final void Function(ScrollDirection direction)? onScroll;
+  
+  /// FORK(touch-guard): pixels to scroll by this frame (positive = down)
+  final void Function(double delta)? onScroll;
 
   const TimelineDragRegion({
     super.key,
@@ -32,15 +35,17 @@ class TimelineDragRegion extends StatefulWidget {
   State createState() => _TimelineDragRegionState();
 }
 
-class _TimelineDragRegionState extends State<TimelineDragRegion> {
+class _TimelineDragRegionState extends State<TimelineDragRegion> with SingleTickerProviderStateMixin {
   late TimelineAssetIndex? assetUnderPointer;
   late TimelineAssetIndex? anchorAsset;
 
   // Scroll related state
-  static const double scrollOffset = 0.10;
-  double? topScrollOffset;
-  double? bottomScrollOffset;
-  Timer? scrollTimer;
+  // FORK(touch-guard): auto-scroll runs per frame; speed grows linearly the closer the finger is to the top/bottom edge
+  static const double scrollZone = 0.18;
+  Ticker? _ticker;
+  Duration _lastTick = Duration.zero;
+  double _scrollSpeed = 0; // px/s, positive = down
+  bool _dragStarted = false;
   late bool scrollNotified;
 
   /// FORK(touch-guard): where the finger is, so the selection follows the auto-scroll even while the finger rests
@@ -55,15 +60,8 @@ class _TimelineDragRegionState extends State<TimelineDragRegion> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    topScrollOffset = null;
-    bottomScrollOffset = null;
-  }
-
-  @override
   void dispose() {
-    scrollTimer?.cancel();
+    _ticker?.dispose();
     super.dispose();
   }
 
@@ -136,14 +134,6 @@ class _TimelineDragRegionState extends State<TimelineDragRegion> {
   }
 
   void _onLongPressStart(LongPressStartDetails event) {
-    /// Calculate widget height and scroll offset when long press starting instead of in [initState]
-    /// or [didChangeDependencies] as the grid might still be rendering into view to get the actual size
-    final height = context.size?.height;
-    if (height != null && (topScrollOffset == null || bottomScrollOffset == null)) {
-      topScrollOffset = height * scrollOffset;
-      bottomScrollOffset = height - topScrollOffset!;
-    }
-
     final initialHit = _getValueKeyAtPosition(event.globalPosition);
     anchorAsset = initialHit;
     if (initialHit == null) {
@@ -151,18 +141,24 @@ class _TimelineDragRegionState extends State<TimelineDragRegion> {
     }
 
     if (anchorAsset != null) {
+      _dragStarted = true;
       widget.onStart?.call(anchorAsset!);
     }
   }
 
   void _onLongPressEnd() {
+    // FORK(touch-guard): a long press that is cancelled because the finger started a normal scroll never began a drag;
+    // ending it anyway rebuilt the grid and poked the platform on every swipe.
+    if (!_dragStarted) {
+      return;
+    }
+    _dragStarted = false;
     scrollNotified = false;
-    scrollTimer?.cancel();
-    scrollTimer = null; // FORK(touch-guard): a cancelled timer left in place stopped auto-scroll in every later drag
+    _setScrollSpeed(0);
     assetUnderPointer = null;
     anchorAsset = null;
     _lastGlobal = null;
-    TouchEdgeGuard.release(); // FORK(touch-guard)
+    TouchEdgeGuard.release();
     widget.onEnd?.call();
   }
 
@@ -170,36 +166,36 @@ class _TimelineDragRegionState extends State<TimelineDragRegion> {
     if (anchorAsset == null) {
       return;
     }
-    if (topScrollOffset == null || bottomScrollOffset == null) {
-      return;
-    }
-
     final currentDy = event.localPosition.dy;
     _lastGlobal = event.globalPosition;
     TouchEdgeGuard.follow(event.globalPosition.dy); // FORK(touch-guard)
 
-    if (currentDy > bottomScrollOffset!) {
-      scrollTimer ??= Timer.periodic(
-        const Duration(milliseconds: 50),
-        (_) {
-          widget.onScroll?.call(ScrollDirection.forward);
-          _selectUnderFinger(); // FORK(touch-guard)
-        },
-      );
-    } else if (currentDy < topScrollOffset!) {
-      scrollTimer ??= Timer.periodic(
-        const Duration(milliseconds: 50),
-        (_) {
-          widget.onScroll?.call(ScrollDirection.reverse);
-          _selectUnderFinger(); // FORK(touch-guard)
-        },
-      );
-    } else {
-      scrollTimer?.cancel();
-      scrollTimer = null;
-    }
+    final height = context.size?.height ?? 0;
+    _setScrollSpeed(height <= 0 ? 0 : dragAutoScrollSpeed(currentDy, height, scrollZone));
 
     _enterAssetAt(event.globalPosition);
+  }
+
+  void _setScrollSpeed(double speed) {
+    _scrollSpeed = speed;
+    if (speed == 0) {
+      _ticker?.stop();
+      return;
+    }
+    _ticker ??= createTicker(_onTick);
+    if (!_ticker!.isActive) {
+      _lastTick = Duration.zero;
+      unawaited(_ticker!.start());
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = _lastTick == Duration.zero ? 0.016 : ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    _lastTick = elapsed;
+    if (_scrollSpeed != 0 && dt > 0) {
+      widget.onScroll?.call(_scrollSpeed * dt);
+      _selectUnderFinger();
+    }
   }
 
   /// FORK(touch-guard): while the grid auto-scrolls under a resting finger no move events arrive, so the tile under
