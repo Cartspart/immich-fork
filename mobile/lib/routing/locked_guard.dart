@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/services.dart';
 import 'package:immich_mobile/constants/constants.dart';
+import 'package:immich_mobile/fork/privacy/locked_session.dart'; // FORK(locked-albums)
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/services/api.service.dart';
 import 'package:immich_mobile/services/local_auth.service.dart';
@@ -22,6 +23,11 @@ class LockedGuard extends AutoRouteGuard {
 
   @override
   Future<void> onNavigation(NavigationResolver resolver, StackRouter router) async {
+    // FORK(locked-albums): after an app start (or a failed lock) always ask for the PIN again, whatever the server still remembers
+    if (lockedSessionNeedsLock) {
+      await lockLockedSession(() => _apiService.authenticationApi.lockAuthSession());
+    }
+
     final authStatus = await _apiService.authenticationApi.getAuthStatus();
 
     if (authStatus == null) {

@@ -7,6 +7,7 @@ import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/fork/privacy/recents_guard.dart'; // FORK(recents-guard)
 import 'package:immich_mobile/fork/locked_albums/logic/locked_album_logic.dart'; // FORK(locked-albums)
+import 'package:immich_mobile/fork/privacy/locked_session.dart'; // FORK(locked-albums)
 import 'package:immich_mobile/fork/locked_albums/widgets/locked_albums_page.dart'; // FORK(locked-albums)
 
 @RoutePage()
@@ -50,7 +51,7 @@ class _LockedFolderPageState extends ConsumerState<LockedFolderPage> with Widget
       final leftAt = _leftAt;
       _leftAt = null;
       if (leftAt != null && lockedFolderTimedOut(leftAt, DateTime.now())) {
-        unawaited(ref.read(authProvider.notifier).lockPinCode());
+        unawaited(lockLockedSession(ref.read(authProvider.notifier).lockPinCode));
         unawaited(context.navigateTo(const TabShellRoute()));
         return;
       }
@@ -66,7 +67,11 @@ class _LockedFolderPageState extends ConsumerState<LockedFolderPage> with Widget
       child: _showOverlay
           ? const SizedBox()
           : PopScope(
-              onPopInvokedWithResult: (didPop, _) => didPop ? ref.read(authProvider.notifier).lockPinCode() : null,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop) {
+                  unawaited(lockLockedSession(ref.read(authProvider.notifier).lockPinCode));
+                }
+              },
               // FORK(locked-albums): opens on the album list (Recents, Unsorted, Trash, private albums)
               child: const LockedAlbumsPage(),
             ),

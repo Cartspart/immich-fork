@@ -706,7 +706,7 @@ Locked photos cannot be put in server albums, so the app keeps its own albums fo
   photos in no private album, surface `lockedUnsorted`, `checksumFilteredQuery(..., invert: true)`) and **Trash**. Then the
   private albums. Counts only count photos that are not trashed.
 - **Stays open for 5 minutes.** Going to the background only records the time; coming back after 5 minutes (or a clock set
-  back) re-locks the PIN and leaves the folder. Closing the app always re-locks (the PIN state is in memory). The screen is
+  back) re-locks the PIN and leaves the folder. (The PIN session lives on the server, see "PIN session" below.) The screen is
   still blanked while away. Logic: `lockedFolderTimedOut`.
 - **Locked trash** (`widgets/locked_trash_page.dart`, `data/locked_trash_service.dart`, `locked_trash.actions.dart`).
   Locked photos = remote assets with visibility `locked`; trashed = `deleted_at` set (a normal server trash, so it is
@@ -766,3 +766,12 @@ the checksum set was `watch`ed inside the service provider: the grid jumped to t
 open full-screen viewer was left on a dead service (stuck loading, old photo on swipe back). The membership is now live
 (`liveChecksums`, `LiveChecksums`): `checksumFilteredQuery` recomputes its buckets on the *same* service when an album
 changes, like a photo that was trashed, so scroll position, selection handling and the viewer behave normally.
+
+#### locked-albums: PIN session must never outlive the app (security fix)
+
+The locked folder's PIN session is held by the **server** (it stays unlocked for a few minutes), not by the app. Since the
+5-minute stay-open change no longer locks it when the app goes to the background, an app that was killed or updated
+inside that window found the folder open on the next start. Now `lockedSessionNeedsLock` (`fork/privacy/locked_session.dart`)
+is true at every app start and after any failed lock request, and `LockedGuard` locks the server session first, so the PIN
+or fingerprint is asked on the first entry of every app run. Leaving the folder (back) and the 5-minute timeout still lock
+it; if that request fails (offline) the next entry retries it before the check.
