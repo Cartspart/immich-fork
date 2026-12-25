@@ -674,3 +674,27 @@ Android 13+: `setRecentsScreenshotEnabled(false)` through `fork/privacy/PrivacyC
 placeholder). Older Android: `fork/privacy/recents_guard.dart` puts a grey cover with a lock over every page as soon as the app is
 no longer active. Hook: `presentation/pages/locked_folder.page.dart` (`FORK(recents-guard)`). Upstream's own blanking of the
 page and PIN re-lock on leaving the app is unchanged.
+
+## locked-albums: albums inside the locked (private) folder
+
+Locked photos cannot be put in server albums, so the app keeps its own albums for them (`fork/locked_albums/`).
+
+- **What is stored, and where.** Per album: a random meaningless id, a creation time and the **checksums** (hashes) of its photos.
+  Locally in the settings table (`fork.locked_albums`) and mirrored to the description of one hidden server album named
+  "Private index (do not delete)" (hidden from album lists like the "not backed up" album), written a few seconds after a change.
+  **Album names are never stored on the server or in that description**: they live in a local-only setting
+  (`fork.locked_albums.names`). A phone that never had a name shows "Private album xxxx" until it is renamed there.
+- **Sync rules.** First run on an install reads the server copy and merges it in. Later, once per app run, the server copy is
+  taken when this phone has no pending changes (another phone changed it); pending local changes are written to the server.
+  Two phones editing at once: the last one to write wins.
+- **Where it shows.** Locked folder app bar: "Private albums" button -> album list (create, sort by date created / name / number
+  of photos, long-press to rename or delete) -> album screen (same group and sort buttons as other screens, own saved choice
+  `lockedAlbum`; menu to rename/delete). "Add to private album" (pick one or several albums, or make a new one) is in the locked
+  folder's selection bar and in the viewer's bottom bar for locked photos; "Remove from album" is in an album's selection bar.
+  Removing from an album or deleting an album never deletes photos.
+- **How an album's photos are found.** The locked folder's upstream query is filtered in memory by the album's checksum set
+  (`data/checksum_filtered_query.dart`), then the normal grouping/sorting layer runs on top.
+- Hooks (`FORK(locked-albums)`): `widgets/common/mesmerizing_sliver_app_bar.dart` (`extraActions`),
+  `presentation/pages/locked_folder.page.dart`, `presentation/widgets/bottom_sheet/locked_folder_bottom_sheet.widget.dart`,
+  `presentation/widgets/asset_viewer/bottom_bar.widget.dart`, `infrastructure/repositories/remote_album.repository.dart`
+  (hides the index album), `fork/timeline_view/model/timeline_view_models.dart` (new surface `lockedAlbum`, appended).
