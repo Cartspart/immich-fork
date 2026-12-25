@@ -25,7 +25,6 @@ TimelineQuery checksumFilteredQuery(
   bool keepOrder = false,
 }) {
   List<BaseAsset> filtered = const [];
-  var generation = 0;
 
   bool member(BaseAsset a, Set<String> checksums) => a.checksum != null && checksums.contains(a.checksum) != invert;
 
@@ -34,6 +33,8 @@ TimelineQuery checksumFilteredQuery(
     StreamSubscription<List<Bucket>>? upstreamSub;
     StreamSubscription<void>? changesSub;
     List<Bucket>? upstream;
+    // Per subscription: several listeners may share this query, and one must never cancel another's result.
+    var generation = 0;
 
     Future<void> recompute() async {
       final current = upstream;

@@ -775,3 +775,6 @@ inside that window found the folder open on the next start. Now `lockedSessionNe
 is true at every app start and after any failed lock request, and `LockedGuard` locks the server session first, so the PIN
 or fingerprint is asked on the first entry of every app run. Leaving the folder (back) and the 5-minute timeout still lock
 it; if that request fails (offline) the next entry retries it before the check.
+
+Fix: `checksumFilteredQuery` kept its "newest recompute wins" counter shared by all listeners of a query, so when the timeline
+subscribed twice one listener's result was dropped and private albums / Unsorted showed grey placeholders. The counter is now per subscription.
