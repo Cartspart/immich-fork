@@ -6,14 +6,11 @@ each file carries `FORK(<feature>)` markers on its hooks (`grep -rn 'FORK(' mobi
 
 | Upstream file | +/- lines | Features |
 | --- | --- | --- |
-| `mobile/lib/main.dart` | +329/-325 | diagnostics |
-| `mobile/android/app/src/main/kotlin/app/alextran/immich/MainActivity.kt` | +92/-82 | copy-image, recents-guard, tailscale, touch-guard, video-edit |
 | `mobile/lib/presentation/widgets/timeline/timeline_drag_region.dart` | +101/-43 | touch-guard |
 | `mobile/packages/ui/lib/src/snackbar.dart` | +61/-8 | trash-toast |
 | `mobile/lib/presentation/widgets/timeline/timeline_drag_selection.dart` | +40/-24 | touch-guard |
 | `mobile/lib/presentation/pages/locked_folder.page.dart` | +28/-27 | locked-albums, recents-guard |
 | `mobile/lib/presentation/pages/people_collection.page.dart` | +35/-14 | people-menu |
-| `mobile/android/app/src/main/kotlin/app/alextran/immich/ImmichApp.kt` | +25/-23 | tailscale |
 | `mobile/lib/presentation/widgets/timeline/timeline.widget.dart` | +40/-0 | timeline-view, trash-toast |
 | `mobile/lib/presentation/pages/trash.page.dart` | +26/-11 | backup-exclusions, timeline-view, trash-toast |
 | `mobile/android/app/src/main/kotlin/app/alextran/immich/core/HttpClientManager.kt` | +24/-1 | tailscale |
@@ -36,6 +33,7 @@ each file carries `FORK(<feature>)` markers on its hooks (`grep -rn 'FORK(' mobi
 | `mobile/android/app/src/main/AndroidManifest.xml` | +11/-0 | copy-image |
 | `mobile/lib/presentation/actions/action.dart` | +10/-1 | smart-delete |
 | `mobile/lib/presentation/widgets/timeline/timeline_pinch_zoom.dart` | +11/-0 | touch-guard |
+| `mobile/android/app/src/main/kotlin/app/alextran/immich/MainActivity.kt` | +10/-0 | copy-image, recents-guard, tailscale, touch-guard, video-edit |
 | `mobile/lib/presentation/widgets/timeline/scrubber.widget.dart` | +6/-4 | timeline-view |
 | `mobile/android/app/src/main/kotlin/app/alextran/immich/widget/ImmichAPI.kt` | +5/-4 | tailscale |
 | `mobile/lib/domain/services/timeline.service.dart` | +4/-5 | timeline-view |
@@ -67,6 +65,7 @@ each file carries `FORK(<feature>)` markers on its hooks (`grep -rn 'FORK(' mobi
 | `mobile/android/app/proguard-rules.pro` | +4/-0 | tailscale |
 | `mobile/android/gradle/libs.versions.toml` | +4/-0 | video-edit |
 | `mobile/lib/domain/services/background_worker.service.dart` | +4/-0 | backup-exclusions, photo-state |
+| `mobile/lib/main.dart` | +4/-0 | diagnostics |
 | `mobile/lib/presentation/pages/asset_selection_timeline.page.dart` | +3/-1 | timeline-view |
 | `mobile/lib/presentation/pages/person.page.dart` | +3/-1 | timeline-view |
 | `mobile/lib/providers/app_life_cycle.provider.dart` | +4/-0 | network-switch, video-edit |
@@ -78,6 +77,7 @@ each file carries `FORK(<feature>)` markers on its hooks (`grep -rn 'FORK(' mobi
 | `mobile/lib/widgets/common/selection_sliver_app_bar.dart` | +3/-0 | timeline-view |
 | `mobile/lib/widgets/settings/backup_settings/backup_settings.dart` | +3/-0 | photo-state |
 | `mobile/lib/widgets/settings/free_up_space_settings.dart` | +3/-0 | duplicates |
+| `mobile/android/app/src/main/kotlin/app/alextran/immich/ImmichApp.kt` | +2/-0 | tailscale |
 | `mobile/android/app/src/main/kotlin/app/alextran/immich/images/RemoteImagesImpl.kt` | +1/-1 | tailscale |
 | `mobile/lib/data/db/main/dao/person.dart` | +1/-1 | people-menu |
 | `mobile/lib/pages/backup/backup.page.dart` | +2/-0 | backup-exclusions |
