@@ -79,7 +79,7 @@ class _ActionButtonGrid extends ConsumerWidget {
                 isTrashEnable
                     ? _ActionButton(
                         icon: Icons.delete_outline_rounded,
-                        onTap: () => context.pushRoute(TrashRoute()),
+                        onTap: () => context.pushRoute(TrashRoute()), // FORK(trash-toast): TrashPage has a (non-const) focusDate parameter now
                         label: context.t.trash,
                       )
                     : const SizedBox.shrink(),

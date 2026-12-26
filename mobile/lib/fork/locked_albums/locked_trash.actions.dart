@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/fork/common/confirm_dialog.dart';
 import 'package:immich_mobile/fork/locked_albums/data/locked_trash_service.dart';
 import 'package:immich_mobile/fork/locked_albums/logic/locked_album_logic.dart';
 import 'package:immich_mobile/presentation/actions/action.dart';
@@ -88,20 +89,9 @@ class LockedDeleteForeverAction extends AssetActionBuilder {
   }
 }
 
-Future<bool> confirmDeleteForever(BuildContext context, int count) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(count == 1 ? 'Delete this photo forever?' : 'Delete $count photos forever?'),
-      content: const Text('This cannot be undone.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: Text('Delete', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
-        ),
-      ],
-    ),
-  );
-  return ok == true;
-}
+Future<bool> confirmDeleteForever(BuildContext context, int count) => showForkConfirm(
+  context,
+  title: count == 1 ? 'Delete this photo forever?' : 'Delete $count photos forever?',
+  body: 'This cannot be undone.',
+  action: 'Delete',
+);

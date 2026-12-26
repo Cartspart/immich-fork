@@ -88,7 +88,7 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
                     child: _Capsule(
                       icon: Icons.favorite_border_rounded,
                       label: 'Favorites',
-                      onTap: () => _open(context, const LockedAlbumPage(albumId: kLockedFavoritesId)),
+                      onTap: () => _openPage(context, const LockedAlbumPage(albumId: kLockedFavoritesId)),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -96,7 +96,7 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
                     child: _Capsule(
                       icon: Icons.delete_outline,
                       label: 'Trash',
-                      onTap: () => _open(context, const LockedTrashPage()),
+                      onTap: () => _openPage(context, const LockedTrashPage()),
                     ),
                   ),
                 ],
@@ -132,7 +132,7 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
       count: live?.length,
       cover: ref.watch(lockedRecentsCoverProvider).valueOrNull,
       icon: Icons.access_time_rounded,
-      onTap: () => _open(context, const LockedTimelinePage(kind: LockedAutoAlbum.recents)),
+      onTap: () => _openPage(context, const LockedTimelinePage(kind: LockedAutoAlbum.recents)),
     );
   }
 
@@ -144,12 +144,9 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
       count: live == null ? null : unsortedChecksums(live, albums).length,
       cover: ref.watch(lockedUnsortedCoverProvider).valueOrNull,
       icon: Icons.inbox_outlined,
-      onTap: () => _open(context, const LockedTimelinePage(kind: LockedAutoAlbum.unsorted)),
+      onTap: () => _openPage(context, const LockedTimelinePage(kind: LockedAutoAlbum.unsorted)),
     );
   }
-
-  static void _open(BuildContext context, Widget page) =>
-      unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)));
 
   static String _arrow(LockedAlbumSortField f, bool asc) => switch (f) {
     LockedAlbumSortField.name => asc ? '(A to Z)' : '(Z to A)',
@@ -174,7 +171,7 @@ class _AlbumTile extends ConsumerWidget {
       count: live == null ? album.checksums.length : album.checksums.intersection(live).length,
       cover: cover,
       icon: Icons.photo_album_outlined,
-      onTap: () => unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LockedAlbumPage(albumId: album.id)))),
+      onTap: () => _openPage(context, LockedAlbumPage(albumId: album.id)),
       onLongPress: () => unawaited(_menu(context, ref, label)),
     );
   }
@@ -306,3 +303,6 @@ class _Capsule extends StatelessWidget {
     );
   }
 }
+
+void _openPage(BuildContext context, Widget page) =>
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)));

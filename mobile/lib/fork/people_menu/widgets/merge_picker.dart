@@ -1,28 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
+import 'package:immich_mobile/fork/common/confirm_dialog.dart';
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/utils/image_url_builder.dart';
 
-/// FORK(people-menu): pick who to merge into [keep], then confirm. Returns the chosen person, or null if cancelled.
 /// The warning shown before every merge. [what] says what is about to happen; the "can't be undone" part is always there.
-Future<bool> confirmMerge(BuildContext context, String what) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Merge people?'),
-      content: Text('$what\n\nThis can\'t be undone.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: Text('Merge', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
-        ),
-      ],
-    ),
-  );
-  return ok == true;
-}
+Future<bool> confirmMerge(BuildContext context, String what) => showForkConfirm(
+  context,
+  title: 'Merge people?',
+  body: '$what\n\nThis can\'t be undone.',
+  action: 'Merge',
+);
 
+/// FORK(people-menu): pick who to merge into [keep]. Returns the chosen person, or null if cancelled.
 Future<Person?> pickMergePerson(BuildContext context, List<Person> candidates, Person keep) async {
   final picked = await showModalBottomSheet<Person>(
     context: context,

@@ -415,19 +415,22 @@ Rules:
   `ForkDiagnostics` also print its lines so logcat carries them. See `.github/fork-emulator/README.md` (incl. Tailscale plan).
 
 ## Updating to a new upstream version
-1. `git fetch upstream && git rebase vX.Y.Z` (or `git am patches/*.patch` onto the new tag; resolve the hook files above).
-2. Check that `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and that
-   `TimelineFactory`/`timeline.state.dart` did not start reading `groupAssetsBy` again.
-3. Diff `lib/data/db/main/query/merged_asset.drift`; if filters changed, mirror them in `sorted_timeline_sql.dart`
+See `patches/README.md` for the commands. In short: fetch the new tag, rebase, then `hooks.py --check` / `--write`
+(`HOOKS.md` is the inventory of every upstream file the fork touches). Then, per feature:
+1. `asset_list_settings.dart` still needs the `GroupSettings` removal (re-apply it if upstream moved the entry), and
+   `TimelineFactory`/`timeline.state.dart` must not start reading `groupAssetsBy` again.
+2. Diff `lib/data/db/main/query/merged_asset.drift`; if filters changed, mirror them in `sorted_timeline_sql.dart`
    (`_remoteMainFilter`, `_localMainFilter`).
-4. Re-check signatures: `TimelineQuery`, `Segment/FixedSegment`, `HeaderType`, `ImmichSliverAppBar`, `toDto`.
-5. Run analyze + tests.
+3. Re-check signatures: `TimelineQuery`, `Segment/FixedSegment`, `HeaderType`, `ImmichSliverAppBar`, `toDto`,
+   `TimelineRepository.trash/locked`, `ActionService.emptyTrash/restoreAllTrash`, the drag-select classes
+   (`timeline_drag_region.dart`, `timeline_drag_selection.dart`, `timeline_pinch_zoom.dart`) and `LockedGuard`.
+4. Run analyze + `flutter test test/fork`.
+No data migration is ever needed: the fork adds no database tables or columns (it stores `fork.*` key/value settings rows and
+server-side album descriptions); the only model change is reading the existing `isFavorite` column of a person.
 
 ## Building in the cloud (GitHub Actions)
 `.github/workflows/fork-android-build.yml` builds a release-mode, debug-signed APK and runs `flutter analyze` + `flutter test test/fork`
-on GitHub's Linux runners (needs no secrets). Create a **private** repo, push the fork branch, then
-Actions -> "Fork - Android build" -> Run workflow. Download the APK from the run's Artifacts
-(`immich-fork-release-apk`).
+on GitHub's Linux runners and publishes a pre-release GitHub release (`v3.4.2-tailscale.N`) that Obtainium installs from. It runs on every push to `fork/tailscale`.
 
 **Signing (important):** add two repository secrets (Settings -> Secrets and variables -> Actions): `FORK_KEYSTORE_BASE64`
 (base64 of a PKCS12 keystore with alias `fork`) and `FORK_KEYSTORE_PASSWORD` (store and key password). The build job never
