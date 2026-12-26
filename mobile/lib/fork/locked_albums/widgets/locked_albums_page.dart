@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/fork/locked_albums/data/locked_album_service.dart';
@@ -12,6 +13,7 @@ import 'package:immich_mobile/fork/locked_albums/widgets/locked_album_page.dart'
 import 'package:immich_mobile/fork/locked_albums/widgets/locked_timeline_page.dart';
 import 'package:immich_mobile/fork/locked_albums/widgets/locked_trash_page.dart';
 import 'package:immich_mobile/fork/privacy/recents_guard.dart';
+import 'package:immich_mobile/fork/touch_guard/touch_guard.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 
 /// FORK(locked-albums): the albums of the locked folder (create, sort, open, rename, delete).
@@ -36,7 +38,24 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
     }));
   }
 
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _viewKey = GlobalKey();
+
+  /// Manual order: the album being dragged, where the finger is, and the timer that scrolls near the edges.
+  String? _draggingId;
+  double _dragY = 0;
+  Timer? _autoScroll;
+
+  @override
+  void dispose() {
+    _autoScroll?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
   static const _sortLabels = {
+    LockedAlbumSortField.manual: 'Manual',
+    LockedAlbumSortField.modified: 'Last modified',
     LockedAlbumSortField.created: 'Date created',
     LockedAlbumSortField.name: 'Name',
     LockedAlbumSortField.count: 'Number of photos',
@@ -46,6 +65,7 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
   Widget build(BuildContext context) {
     final view = ref.watch(lockedAlbumsProvider).valueOrNull ?? const LockedAlbumsView();
     final albums = view.sorted;
+    final manual = view.sort.field == LockedAlbumSortField.manual;
     return RecentsGuard(
       child: Scaffold(
         appBar: AppBar(
@@ -57,7 +77,7 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
               onSelected: (s) => unawaited(ref.read(lockedAlbumsProvider.notifier).setSort(s)),
               itemBuilder: (_) => [
                 for (final f in LockedAlbumSortField.values)
-                  for (final asc in const [false, true])
+                  for (final asc in f == LockedAlbumSortField.manual ? const [true] : const [false, true])
                     CheckedPopupMenuItem(
                       value: LockedAlbumSort(f, asc),
                       checked: view.sort == LockedAlbumSort(f, asc),
@@ -77,52 +97,130 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
             ),
           ],
         ),
-        body: Column(
-          children: [
-            // Like the Library tab: wide capsule buttons above the albums
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _Capsule(
-                      icon: Icons.favorite_border_rounded,
-                      label: 'Favorites',
-                      onTap: () => _openPage(context, const LockedAlbumPage(albumId: kLockedFavoritesId)),
-                    ),
+        // One scrolling page: the Favorites / Trash capsules scroll away with the albums, like the Library tab.
+        body: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerMove: (e) {
+            if (_draggingId != null) {
+              _dragY = e.position.dy; // tracked here: a dragged tile that scrolled out of the list stops reporting
+            }
+          },
+          onPointerUp: (_) => _endDrag(),
+          onPointerCancel: (_) => _endDrag(),
+          child: CustomScrollView(
+            key: _viewKey,
+            controller: _scroll,
+            // Keep far-away tiles built while reordering so a dragged tile is never disposed mid-drag
+            cacheExtent: manual ? 6000 : null,
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _Capsule(
+                          icon: Icons.favorite_border_rounded,
+                          label: 'Favorites',
+                          onTap: () => _openPage(context, const LockedAlbumPage(albumId: kLockedFavoritesId)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _Capsule(
+                          icon: Icons.delete_outline,
+                          label: 'Trash',
+                          onTap: () => _openPage(context, const LockedTrashPage()),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _Capsule(
-                      icon: Icons.delete_outline,
-                      label: 'Trash',
-                      onTap: () => _openPage(context, const LockedTrashPage()),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: GridView.builder(
-                padding: const EdgeInsets.all(12),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 0.82,
                 ),
-                itemCount: albums.length + 2,
-                itemBuilder: (context, i) => switch (i) {
-                  0 => _recentsTile(context),
-                  1 => _unsortedTile(context),
-                  _ => _AlbumTile(album: albums[i - 2], names: view.names),
-                },
               ),
-            ),
-          ],
+              SliverPadding(
+                padding: const EdgeInsets.all(12),
+                sliver: SliverGrid.builder(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.82,
+                  ),
+                  itemCount: albums.length + 2,
+                  itemBuilder: (context, i) => switch (i) {
+                    0 => _recentsTile(context),
+                    1 => _unsortedTile(context),
+                    _ => _albumTile(albums, i - 2, view, manual),
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  Widget _albumTile(List<LockedAlbum> albums, int index, LockedAlbumsView view, bool manual) {
+    final album = albums[index];
+    final tile = _AlbumTile(album: album, names: view.names, menuOnLongPress: !manual);
+    if (!manual) {
+      return tile;
+    }
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) => details.data != album.id,
+      onAcceptWithDetails: (details) {
+        final from = albums.indexWhere((a) => a.id == details.data);
+        if (from >= 0) {
+          unawaited(ref.read(lockedAlbumsProvider.notifier).reorder(from, index));
+        }
+      },
+      builder: (context, candidates, _) => LongPressDraggable<String>(
+        data: album.id,
+        onDragStarted: () {
+          unawaited(HapticFeedback.mediumImpact());
+          _startDrag(album.id);
+        },
+        onDragEnd: (_) => _endDrag(),
+        onDraggableCanceled: (_, _) => _endDrag(),
+        feedback: Material(
+          color: Colors.transparent,
+          child: SizedBox(width: 150, height: 183, child: Opacity(opacity: 0.92, child: tile)),
+        ),
+        childWhenDragging: Opacity(opacity: 0.25, child: tile),
+        child: AnimatedScale(
+          scale: candidates.isEmpty ? 1 : 0.94,
+          duration: const Duration(milliseconds: 120),
+          child: tile,
+        ),
+      ),
+    );
+  }
+
+  void _startDrag(String id) {
+    _draggingId = id;
+    _autoScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _scrollNearEdge());
+  }
+
+  void _endDrag() {
+    _draggingId = null;
+    _autoScroll?.cancel();
+    _autoScroll = null;
+  }
+
+  /// While dragging near the top or bottom edge the page scrolls: slowly at first, faster (linearly) towards the edge.
+  void _scrollNearEdge() {
+    final box = _viewKey.currentContext?.findRenderObject();
+    if (_draggingId == null || box is! RenderBox || !box.attached || !_scroll.hasClients) {
+      return;
+    }
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    final speed = dragAutoScrollSpeed(_dragY - top, bottom - top, 0.18) / 60; // px per 16 ms frame
+    if (speed != 0) {
+      final position = _scroll.position;
+      _scroll.jumpTo((position.pixels + speed).clamp(position.minScrollExtent, position.maxScrollExtent));
+    }
   }
 
   Widget _recentsTile(BuildContext context) {
@@ -149,6 +247,8 @@ class _LockedAlbumsPageState extends ConsumerState<LockedAlbumsPage> {
   }
 
   static String _arrow(LockedAlbumSortField f, bool asc) => switch (f) {
+    LockedAlbumSortField.manual => '(drag to reorder)',
+    LockedAlbumSortField.modified => asc ? '(oldest first)' : '(newest first)',
     LockedAlbumSortField.name => asc ? '(A to Z)' : '(Z to A)',
     LockedAlbumSortField.created => asc ? '(oldest first)' : '(newest first)',
     LockedAlbumSortField.count => asc ? '(fewest first)' : '(most first)',
@@ -159,7 +259,10 @@ class _AlbumTile extends ConsumerWidget {
   final LockedAlbum album;
   final Map<String, String> names;
 
-  const _AlbumTile({required this.album, required this.names});
+  /// False while reordering by hand: holding then drags the tile instead of opening the rename/delete menu.
+  final bool menuOnLongPress;
+
+  const _AlbumTile({required this.album, required this.names, required this.menuOnLongPress});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -172,7 +275,7 @@ class _AlbumTile extends ConsumerWidget {
       cover: cover,
       icon: Icons.photo_album_outlined,
       onTap: () => _openPage(context, LockedAlbumPage(albumId: album.id)),
-      onLongPress: () => unawaited(_menu(context, ref, label)),
+      onLongPress: menuOnLongPress ? () => unawaited(_menu(context, ref, label)) : null,
     );
   }
 

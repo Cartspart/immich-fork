@@ -781,3 +781,17 @@ it; if that request fails (offline) the next entry retries it before the check.
 
 Fix: `checksumFilteredQuery` kept its "newest recompute wins" counter shared by all listeners of a query, so when the timeline
 subscribed twice one listener's result was dropped and private albums / Unsorted showed grey placeholders. The counter is now per subscription.
+
+#### locked-albums: manual order, last modified, one scrolling home; album sorter drag fix
+
+- **Sort menu** of the locked folder: *Manual* (first), *Last modified*, date created, name, number of photos. Manual keeps the
+  order of the stored list (the list order is part of the same hidden server description, so it syncs; nothing else changed
+  there). While Manual is selected, holding an album drags it (rename/delete are in the album's own menu) and dropping it on
+  another tile moves it there; the page scrolls near the top/bottom edge with the same linear speed as drag selection.
+  "Last modified" is a new optional `m` field per album (stamped when photos are added/removed; albums from older builds read as
+  their creation date, nothing is lost or rewritten).
+- The Favorites/Trash capsules are part of the scrolling page (a `CustomScrollView`), not a fixed header.
+- **Album sorter reorder bug:** the edge scrolling depended on the dragged tile's own `Draggable` callbacks, which stop once that
+  tile scrolls out of the built window: the scroll direction then froze (could not scroll back down) and the timer kept
+  running after the drop (the grid fought your swipes until you dropped something again). The finger position is now tracked
+  by a `Listener`, the dragged tile always stays built, and a finger lift always stops the timer.

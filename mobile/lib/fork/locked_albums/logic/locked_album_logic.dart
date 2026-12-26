@@ -20,11 +20,16 @@ String lockedAlbumLabel(String id, Map<String, String> names) {
 
 List<LockedAlbum> sortLockedAlbums(List<LockedAlbum> albums, Map<String, String> names, LockedAlbumSort sort) {
   final sorted = [for (final a in albums) if (a.id != kLockedFavoritesId) a];
+  if (sort.field == LockedAlbumSortField.manual) {
+    return sorted; // the stored order is the user's order
+  }
   sorted.sort((a, b) {
     final int c = switch (sort.field) {
       LockedAlbumSortField.name => lockedAlbumLabel(a.id, names).toLowerCase().compareTo(lockedAlbumLabel(b.id, names).toLowerCase()),
       LockedAlbumSortField.count => a.checksums.length.compareTo(b.checksums.length),
       LockedAlbumSortField.created => a.createdMs.compareTo(b.createdMs),
+      LockedAlbumSortField.modified => a.modifiedMs.compareTo(b.modifiedMs),
+      LockedAlbumSortField.manual => 0,
     };
     final ordered = sort.ascending ? c : -c;
     return ordered != 0 ? ordered : a.id.compareTo(b.id);
@@ -33,20 +38,39 @@ List<LockedAlbum> sortLockedAlbums(List<LockedAlbum> albums, Map<String, String>
 }
 
 /// [albums] with [checksums] added to every album whose id is in [albumIds].
-List<LockedAlbum> addToAlbums(List<LockedAlbum> albums, Set<String> albumIds, Iterable<String> checksums) => [
-  for (final a in albums) albumIds.contains(a.id) ? a.withChecksums({...a.checksums, ...checksums}) : a,
+List<LockedAlbum> addToAlbums(List<LockedAlbum> albums, Set<String> albumIds, Iterable<String> checksums, {int? nowMs}) => [
+  for (final a in albums) albumIds.contains(a.id) ? a.withChecksums({...a.checksums, ...checksums}, nowMs: nowMs) : a,
 ];
 
-List<LockedAlbum> removeFromAlbum(List<LockedAlbum> albums, String albumId, Set<String> checksums) => [
-  for (final a in albums) a.id == albumId ? a.withChecksums(a.checksums.difference(checksums)) : a,
+List<LockedAlbum> removeFromAlbum(List<LockedAlbum> albums, String albumId, Set<String> checksums, {int? nowMs}) => [
+  for (final a in albums) a.id == albumId ? a.withChecksums(a.checksums.difference(checksums), nowMs: nowMs) : a,
 ];
+
+/// Moves the visible album at [from] to position [to] (indexes in the manual order). The favorites list, which is
+/// never shown among the albums, keeps its place at the end.
+List<LockedAlbum> reorderLockedAlbums(List<LockedAlbum> albums, int from, int to) {
+  final visible = [for (final a in albums) if (a.id != kLockedFavoritesId) a];
+  final hidden = [for (final a in albums) if (a.id == kLockedFavoritesId) a];
+  if (from < 0 || from >= visible.length || to < 0 || to >= visible.length || from == to) {
+    return albums;
+  }
+  visible.insert(to, visible.removeAt(from));
+  return [...visible, ...hidden];
+}
 
 /// Reading the server copy on a new install: albums from both sides are kept, photos of albums on both are united.
 List<LockedAlbum> mergeLockedAlbums(List<LockedAlbum> local, List<LockedAlbum> server) {
   final byId = {for (final a in server) a.id: a};
   for (final a in local) {
     final other = byId[a.id];
-    byId[a.id] = other == null ? a : a.withChecksums({...a.checksums, ...other.checksums});
+    byId[a.id] = other == null
+        ? a
+        : LockedAlbum(
+            id: a.id,
+            createdMs: a.createdMs,
+            modifiedMs: a.modifiedMs > other.modifiedMs ? a.modifiedMs : other.modifiedMs,
+            checksums: {...a.checksums, ...other.checksums},
+          );
   }
   return byId.values.toList();
 }
@@ -58,7 +82,7 @@ bool sameLockedAlbums(List<LockedAlbum> a, List<LockedAlbum> b) {
   final byId = {for (final x in b) x.id: x};
   for (final x in a) {
     final y = byId[x.id];
-    if (y == null || y.createdMs != x.createdMs || y.checksums.length != x.checksums.length || !y.checksums.containsAll(x.checksums)) {
+    if (y == null || y.createdMs != x.createdMs || y.modifiedMs != x.modifiedMs || y.checksums.length != x.checksums.length || !y.checksums.containsAll(x.checksums)) {
       return false;
     }
   }

@@ -216,18 +216,28 @@ class LockedAlbumsController extends AsyncNotifier<LockedAlbumsView> {
   }
 
   Future<void> add(Set<String> albumIds, Iterable<String> checksums) =>
-      _commit(addToAlbums(_view.albums, albumIds, checksums));
+      _commit(addToAlbums(_view.albums, albumIds, checksums, nowMs: _now()));
 
   Future<void> remove(String albumId, Set<String> checksums) =>
-      _commit(removeFromAlbum(_view.albums, albumId, checksums));
+      _commit(removeFromAlbum(_view.albums, albumId, checksums, nowMs: _now()));
 
   /// Photos deleted for good: forget them in every album.
   Future<void> forget(Set<String> checksums) => _commit([
-    for (final a in _view.albums) a.withChecksums(a.checksums.difference(checksums)),
+    for (final a in _view.albums) a.withChecksums(a.checksums.difference(checksums), nowMs: _now()),
   ]);
 
   Future<void> setFavorite(Set<String> checksums, bool favorite) =>
       _commit(setLockedFavorite(_view.albums, checksums, favorite, DateTime.now().millisecondsSinceEpoch));
+
+  static int _now() => DateTime.now().millisecondsSinceEpoch;
+
+  /// Manual order: moves the album at [from] to [to] (indexes among the shown albums, in the manual order).
+  Future<void> reorder(int from, int to) async {
+    final next = reorderLockedAlbums(_view.albums, from, to);
+    if (!identical(next, _view.albums)) {
+      await _commit(next);
+    }
+  }
 
   Future<void> setSort(LockedAlbumSort sort) async {
     final current = _view;

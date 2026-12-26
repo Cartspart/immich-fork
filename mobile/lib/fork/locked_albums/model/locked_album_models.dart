@@ -17,22 +17,42 @@ const kLockedFavoritesId = 'favorites0000';
 class LockedAlbum {
   final String id;
   final int createdMs;
+
+  /// When photos were last added or removed (the "last modified" sort). Albums saved by older builds use [createdMs].
+  final int modifiedMs;
   final Set<String> checksums;
 
-  const LockedAlbum({required this.id, required this.createdMs, this.checksums = const {}});
+  const LockedAlbum({required this.id, required this.createdMs, int? modifiedMs, this.checksums = const {}})
+    : modifiedMs = modifiedMs ?? createdMs;
 
-  LockedAlbum withChecksums(Set<String> value) => LockedAlbum(id: id, createdMs: createdMs, checksums: value);
+  /// The album with other photos. [nowMs] stamps "last modified" when the photos really changed.
+  LockedAlbum withChecksums(Set<String> value, {int? nowMs}) {
+    final changed = value.length != checksums.length || !value.containsAll(checksums);
+    return LockedAlbum(
+      id: id,
+      createdMs: createdMs,
+      modifiedMs: changed && nowMs != null ? nowMs : modifiedMs,
+      checksums: value,
+    );
+  }
 
-  Map<String, Object?> toJson() => {'id': id, 't': createdMs, 'c': (checksums.toList()..sort())};
+  Map<String, Object?> toJson() => {
+    'id': id,
+    't': createdMs,
+    if (modifiedMs != createdMs) 'm': modifiedMs,
+    'c': (checksums.toList()..sort()),
+  };
 
   static LockedAlbum? fromJson(Object? json) {
     if (json is! Map || json['id'] is! String) {
       return null;
     }
     final c = json['c'];
+    final created = json['t'] is num ? (json['t'] as num).toInt() : 0;
     return LockedAlbum(
       id: json['id'] as String,
-      createdMs: json['t'] is num ? (json['t'] as num).toInt() : 0,
+      createdMs: created,
+      modifiedMs: json['m'] is num ? (json['m'] as num).toInt() : created,
       checksums: c is List ? c.whereType<String>().toSet() : const {},
     );
   }
@@ -79,7 +99,8 @@ class LockedAlbumsState {
   }
 }
 
-enum LockedAlbumSortField { created, name, count }
+/// [manual] keeps the order the user dragged the albums into (the order of the stored list).
+enum LockedAlbumSortField { manual, modified, created, name, count }
 
 class LockedAlbumSort {
   final LockedAlbumSortField field;

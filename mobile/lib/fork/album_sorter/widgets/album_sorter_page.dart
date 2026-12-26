@@ -69,6 +69,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
   final ScrollController _gridScroll = ScrollController();
   Timer? _autoScroll;
   double _dragY = 0;
+  String? _draggingId; // the album being dragged while reordering (also keeps its tile built)
 
   @override
   void initState() {
@@ -207,7 +208,14 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
   }
 
   void _gridMove(PointerMoveEvent e) {
-    if (!_gridPointers.containsKey(e.pointer) || _reorder) {
+    if (_reorder) {
+      // Tracked here, not in the Draggable: a dragged tile that scrolled out of the built window stops reporting
+      if (_draggingId != null) {
+        _dragY = e.position.dy;
+      }
+      return;
+    }
+    if (!_gridPointers.containsKey(e.pointer)) {
       return;
     }
     _gridPointers[e.pointer] = e.localPosition;
@@ -227,6 +235,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
   void _gridUp(PointerEvent e) {
     if (_reorder) {
       _gridPointers.clear();
+      _stopAutoScroll(); // the finger is up: whatever the Draggable reports, the drag is over
       return;
     }
     final wasSingle = _gridPointers.length == 1;
@@ -533,7 +542,9 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
                       // Only the tiles on (or near) the screen are built.
                       for (var i = 0; i < albums.length; i++) {
                         final r = _tileRect(i, _c);
-                        if (r.bottom < scroll - 200 || r.top > scroll + _gridHeight + 200) {
+                        // The dragged tile always stays built: a disposed Draggable stops reporting its drag, which
+                        // used to freeze the edge scrolling in one direction and leave it running after the drop.
+                        if (albums[i].id != _draggingId && (r.bottom < scroll - 200 || r.top > scroll + _gridHeight + 200)) {
                           continue;
                         }
                         tiles.add(
@@ -576,11 +587,12 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
       },
       builder: (context, candidates, _) => LongPressDraggable<String>(
         data: album.id,
-        onDragStarted: () => unawaited(HapticFeedback.mediumImpact()),
-        onDragUpdate: (details) {
-          _dragY = details.globalPosition.dy;
+        onDragStarted: () {
+          unawaited(HapticFeedback.mediumImpact());
+          _draggingId = album.id;
           _autoScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _scrollNearEdge());
         },
+        onDragUpdate: (details) => _dragY = details.globalPosition.dy,
         onDragEnd: (_) => _stopAutoScroll(),
         onDraggableCanceled: (_, _) => _stopAutoScroll(),
         feedback: Material(
@@ -596,7 +608,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
   /// While dragging near the top or bottom edge of the grid, scrolls it so albums further away can be reached.
   void _scrollNearEdge() {
     final box = _gridKey.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.attached || !_gridScroll.hasClients) {
+    if (_draggingId == null || box is! RenderBox || !box.attached || !_gridScroll.hasClients) {
       return;
     }
     const zone = 70.0;
@@ -615,6 +627,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
   }
 
   void _stopAutoScroll() {
+    _draggingId = null;
     _autoScroll?.cancel();
     _autoScroll = null;
   }
