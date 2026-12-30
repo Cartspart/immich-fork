@@ -662,8 +662,22 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
 
   String get _assetId => widget.session.ids[widget.index];
 
+  /// The sorter keeps ~100 MB of decoded pictures around for fast swiping. A video player needs a lot of native memory on top
+  /// of that, and on a phone that is already short of memory (the log shows "memory-pressure") the app was killed the moment a
+  /// video started. So the picture cache is emptied first (pictures on screen stay; others reload when needed) and the memory
+  /// is logged, so a later crash log shows the numbers.
+  void _freeMemoryForVideo(String what) {
+    ForkDiagnostics.event('sorter', what);
+    ForkDiagnostics.memory('sorter-before-video');
+    PaintingBinding.instance.imageCache.clear();
+    ForkDiagnostics.memory('sorter-video-freed');
+  }
+
   /// Opens the photo in Immich's regular viewer (share, three-dot menu, details, ...).
   Future<void> _openInViewer(BaseAsset asset) async {
+    if (asset.type == AssetType.video) {
+      _freeMemoryForVideo('video open in viewer');
+    }
     final timelineService = ref.read(timelineFactoryProvider).fromAssets([asset], TimelineOrigin.main);
     AssetViewer.setAsset(ref, asset);
     try {
@@ -725,7 +739,7 @@ class _SorterPhotoState extends ConsumerState<_SorterPhoto> {
                         icon: const Icon(Icons.play_arrow_rounded),
                         tooltip: 'Play video',
                         onPressed: () {
-                          ForkDiagnostics.event('sorter', 'video play');
+                          _freeMemoryForVideo('video play');
                           setState(() => _playing = true);
                         },
                       ),

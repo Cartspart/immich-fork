@@ -795,3 +795,11 @@ subscribed twice one listener's result was dropped and private albums / Unsorted
   tile scrolls out of the built window: the scroll direction then froze (could not scroll back down) and the timer kept
   running after the drop (the grid fought your swipes until you dropped something again). The finger position is now tracked
   by a `Listener`, the dragged tile always stays built, and a finger lift always stops the timer.
+
+#### album-sorter: video playback and memory
+
+A diagnostic log of a crash while starting a video in the sorter showed no Dart error: the process just vanished a few seconds
+after the last swipe, on a phone that was reporting `memory-pressure` with ~400-500 MB in use (about 100 MB of that the
+sorter's decoded-picture cache). Starting the native player is the likely last straw (killed by Android, not a Dart exception).
+Before a video starts (play button, or opening it in the normal viewer) the sorter now empties the picture cache and logs
+the memory before/after (`sorter-before-video`, `sorter-video-freed`), so the next log shows the real numbers if it still dies.
