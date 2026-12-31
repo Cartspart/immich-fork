@@ -34,6 +34,7 @@ class AlbumSorterConfig {
     required this.ascending,
     this.startAssetId,
     this.onlyUnsorted = false,
+    this.tapToMulti = false,
   });
 }
 
@@ -77,6 +78,9 @@ class AlbumSorterPrefs {
   /// The start screen's "Only unsorted photos" switch (see [AlbumSorterConfig.onlyUnsorted]).
   final bool onlyUnsorted;
 
+  /// Tap albums to tick several; Next files them (see [SorterSession.tapToMulti]).
+  final bool tapToMulti;
+
   const AlbumSorterPrefs({
     this.field = SorterOrderField.taken,
     this.ascending = false,
@@ -93,6 +97,7 @@ class AlbumSorterPrefs {
     int? gridColumns,
     Map<String, int>? resume,
     bool? onlyUnsorted,
+    bool? tapToMulti,
   }) => AlbumSorterPrefs(
     field: field ?? this.field,
     ascending: ascending ?? this.ascending,
@@ -100,6 +105,7 @@ class AlbumSorterPrefs {
     gridColumns: gridColumns ?? this.gridColumns,
     resume: resume ?? this.resume,
     onlyUnsorted: onlyUnsorted ?? this.onlyUnsorted,
+    tapToMulti: tapToMulti ?? this.tapToMulti,
   );
 
   Map<String, Object> toJson() => {
@@ -109,6 +115,7 @@ class AlbumSorterPrefs {
     'gridColumns': gridColumns,
     'resume': resume,
     'onlyUnsorted': onlyUnsorted,
+    'tapToMulti': tapToMulti,
   };
 
   /// Tolerant of missing or corrupt data: anything unreadable falls back to the default for that value.
@@ -129,6 +136,7 @@ class AlbumSorterPrefs {
             }
           : const {},
       onlyUnsorted: json['onlyUnsorted'] == true,
+      tapToMulti: json['tapToMulti'] == true,
       gridColumns: json['gridColumns'] is int ? (json['gridColumns'] as int).clamp(3, 5) : 3,
     );
   }

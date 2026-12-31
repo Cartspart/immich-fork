@@ -102,6 +102,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
       albums: orderAlbums<SorterAlbum>(ops.ownAlbums(), prefs.albumOrder, (a) => a.id),
       startIndex: start,
       trashEnabled: ref.read(serverInfoProvider).serverFeatures.trash,
+      tapToMulti: prefs.tapToMulti,
       onError: _showError,
       onProgress: (id) => unawaited(_remember(ops, id)),
     );
@@ -430,7 +431,7 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
     final albums = s.albums;
     final selected = s.currentId == null ? const <String>{} : s.selectedFor(s.currentId!);
     const spacing = 8.0;
-    final confirming = multi && s.pendingCount > 0;
+    final confirming = multi && s.pendingCount > 0 && !s.tapToMulti;
 
     // The first row never scrolls away and shares the width between its tiles.
     final actions = Padding(
@@ -466,6 +467,20 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
             ],
             const SizedBox(width: spacing),
             Expanded(
+              child: _ActionTile(
+                icon: Icons.replay_rounded,
+                label: 'Repeat',
+                compact: 4,
+                onTap: _reorder || !s.canRepeat
+                    ? null
+                    : () {
+                        unawaited(HapticFeedback.mediumImpact());
+                        s.repeatLast();
+                      },
+              ),
+            ),
+            const SizedBox(width: spacing),
+            Expanded(
               // While picking several albums with something ticked, Skip turns into the check mark.
               child: confirming
                   ? _ActionTile(
@@ -480,13 +495,13 @@ class _AlbumSorterPageState extends ConsumerState<AlbumSorterPage> with TickerPr
                     )
                   : _ActionTile(
                       icon: Icons.skip_next_rounded,
-                      label: 'Skip',
+                      label: s.tapToMulti ? 'Next' : 'Skip',
                       compact: 4,
                       onTap: _reorder
                           ? null
                           : () {
                               unawaited(HapticFeedback.selectionClick());
-                              s.skip();
+                              s.tapToMulti ? s.next() : s.skip();
                             },
                     ),
             ),

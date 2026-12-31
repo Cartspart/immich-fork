@@ -184,6 +184,13 @@ class _AlbumSorterSetupPageState extends ConsumerState<AlbumSorterSetupPage> {
                     _resetStart();
                   }),
                 ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Tap to pick several albums'),
+                  subtitle: const Text('A tap ticks an album and nothing moves on until you press Next.'),
+                  value: _prefs.tapToMulti,
+                  onChanged: (value) => setState(() => _prefs = _prefs.copyWith(tapToMulti: value)),
+                ),
                 const SizedBox(height: 12),
                 Text('Order', style: textTheme.titleSmall),
                 const SizedBox(height: 8),

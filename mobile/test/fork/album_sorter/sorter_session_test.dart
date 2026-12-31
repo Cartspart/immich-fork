@@ -313,4 +313,44 @@ void main() {
     expect(s.index, 1);
     expect(ops.calls, isEmpty);
   });
+
+  test('repeat is unavailable until a photo was filed, then files the next photos the same way', () async {
+    final s = await session();
+    expect(s.canRepeat, isFalse);
+    await s.tapAlbum('cats');
+    await settle();
+    expect(s.canRepeat, isTrue);
+    s.repeatLast();
+    await settle();
+    s.repeatLast();
+    await settle();
+    expect(ops.calls, ['add cats p1', 'add cats p2', 'add cats p3']);
+    expect(s.isDone, isTrue);
+  });
+
+  test('repeat remembers the whole multi-select set', () async {
+    final s = await session();
+    await s.longPressAlbum('cats');
+    await s.tapAlbum('dogs');
+    s.confirmMulti();
+    s.repeatLast();
+    await settle();
+    expect(s.membershipOf('p2'), {'cats', 'dogs'});
+    expect(s.index, 2);
+  });
+
+  test('tap to multi: taps tick albums and only next moves on', () async {
+    final s = SorterSession(ops: ops, ids: const ['p1', 'p2'], albums: [cats, dogs, art], tapToMulti: true);
+    await s.start();
+    await s.tapAlbum('cats');
+    await s.tapAlbum('art');
+    expect(s.index, 0);
+    expect(s.multiSelect, isTrue);
+    s.next();
+    await settle();
+    expect(s.index, 1);
+    expect(s.membershipOf('p1'), {'cats', 'art'});
+    s.next();
+    expect(s.isDone, isTrue);
+  });
 }

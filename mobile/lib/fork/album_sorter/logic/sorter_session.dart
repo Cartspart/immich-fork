@@ -58,6 +58,9 @@ class SorterSession extends ChangeNotifier {
   /// Photos to sort, in display order.
   final List<String> ids;
   final bool trashEnabled;
+
+  /// Setting: a plain tap ticks albums (several at once) and nothing moves on until Next is pressed.
+  final bool tapToMulti;
   final void Function(String message)? onError;
 
   /// Called with the id of a photo once the user has dealt with it (filed, trashed or skipped, not just swiped past).
@@ -69,6 +72,7 @@ class SorterSession extends ChangeNotifier {
     required List<SorterAlbum> albums,
     int startIndex = 0,
     this.trashEnabled = true,
+    this.tapToMulti = false,
     this.onError,
     this.onProgress,
   }) : _albums = List.of(albums),
@@ -82,6 +86,9 @@ class SorterSession extends ChangeNotifier {
   final List<_Undo> _undo = [];
   final Set<String> _trashed = {};
   final Map<String, bool> _favorites = {};
+
+  /// The albums the last filed photo was put in (what the repeat button applies again).
+  Set<String> _lastAlbums = {};
   int _sorted = 0;
   String? _flash;
   int _flashSerial = 0;
@@ -99,6 +106,9 @@ class SorterSession extends ChangeNotifier {
   /// How many albums are ticked while multi-selecting.
   int get pendingCount => _multi ? _pending.length : 0;
   bool get canUndo => _undo.isNotEmpty;
+
+  /// Whether the repeat button can be used: some photo was filed before and the current one is not in the trash.
+  bool get canRepeat => _lastAlbums.isNotEmpty && !isDone && !_multi && !_trashed.contains(currentId);
 
   /// Whether the photo is a favorite; [initial] is what the server data said when it was loaded.
   bool isFavorite(String assetId, bool initial) => _favorites[assetId] ?? initial;
@@ -164,6 +174,36 @@ class SorterSession extends ChangeNotifier {
     _advance();
   }
 
+  /// The Next button of the tap-to-multi mode: files the ticked albums (if any) and moves on.
+  void next() => _multi ? confirmMulti() : skip();
+
+  /// Puts the current photo in the albums the last filed photo went in, then moves on.
+  void repeatLast() {
+    final id = currentId;
+    if (id == null || !canRepeat) {
+      return;
+    }
+    final add = _lastAlbums.difference(membershipOf(id)).where((a) => _albums.any((x) => x.id == a)).toSet();
+    _diag('repeat');
+    if (add.isEmpty) {
+      _setFlash('Already in those albums');
+      _advance();
+      return;
+    }
+    _membership[id] = {...membershipOf(id), ...add};
+    _undo.add(_Undo(index: _index, assetId: id, added: add));
+    for (final albumId in add) {
+      _send(
+        () => ops.addToAlbum(albumId, id),
+        revert: () => _membership[id]?.remove(albumId),
+        failure: "Couldn't add to ${_nameOf(albumId)}",
+      );
+    }
+    _sorted++;
+    _setFlash(add.length == 1 ? 'Added to ${_nameOf(add.first)}' : 'Added to ${add.length} albums');
+    _advance();
+  }
+
   // ------------------------------------------------------------------ albums
 
   /// Tap on an album tile. Normal mode: add the photo to the album and move on, or, if it is already in it, take it
@@ -183,6 +223,11 @@ class SorterSession extends ChangeNotifier {
       return; // swiped away while loading
     }
     if (_multi) {
+      _toggle(albumId);
+      _changed();
+    } else if (tapToMulti) {
+      _multi = true;
+      _pending = {...membershipOf(id)};
       _toggle(albumId);
       _changed();
     } else if (membershipOf(id).contains(albumId)) {
@@ -228,6 +273,9 @@ class SorterSession extends ChangeNotifier {
     final remove = current.difference(target);
     _multi = false;
     _pending = {};
+    if (add.isNotEmpty) {
+      _lastAlbums = target;
+    }
     if (add.isNotEmpty || remove.isNotEmpty) {
       _membership[id] = target;
       _undo.add(_Undo(index: _index, assetId: id, added: add, removed: remove));
@@ -283,6 +331,7 @@ class SorterSession extends ChangeNotifier {
       _changed();
     } else {
       _undo.add(_Undo(index: _index, assetId: id, added: {album.id}));
+      _lastAlbums = {album.id};
       _sorted++;
       _setFlash('Added to ${album.name}');
       if (id == currentId) {
@@ -377,6 +426,7 @@ class SorterSession extends ChangeNotifier {
 
   void _addTo(String id, String albumId) {
     _diag('add');
+    _lastAlbums = {albumId};
     _membership[id] = {...membershipOf(id), albumId};
     _undo.add(_Undo(index: _index, assetId: id, added: {albumId}));
     _sorted++;

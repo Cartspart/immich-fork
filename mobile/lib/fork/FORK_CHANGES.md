@@ -803,3 +803,11 @@ after the last swipe, on a phone that was reporting `memory-pressure` with ~400-
 sorter's decoded-picture cache). Starting the native player is the likely last straw (killed by Android, not a Dart exception).
 Before a video starts (play button, or opening it in the normal viewer) the sorter now empties the picture cache and logs
 the memory before/after (`sorter-before-video`, `sorter-video-freed`), so the next log shows the real numbers if it still dies.
+
+#### album-sorter: repeat last albums, tap-to-pick setting
+- **Repeat button** (circular arrow, left of Skip): `SorterSession.repeatLast()` puts the current photo in the albums the last filed
+  photo went in (single tap, multi-select confirm or new album all update it). Greyed out (`canRepeat`) until something was filed,
+  and while multi-selecting or on a trashed photo. Undo works as for any filing.
+- **"Tap to pick several albums"** (sorter start screen, pref `tapToMulti`): a plain tap ticks albums, nothing moves on, and Skip
+  becomes **Next**, which files the ticked albums (or just moves on if none). Long press still works. Code: `SorterSession.tapToMulti`, `next()`.
+
