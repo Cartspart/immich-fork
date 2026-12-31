@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/gestures.dart' show VelocityTracker;
+import 'package:flutter/gestures.dart' show LongPressGestureRecognizer, VelocityTracker;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -1023,9 +1023,18 @@ class _AlbumTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
       color: scheme.surfaceContainerHighest,
-      child: InkWell(
+      // A shorter hold than the default half second picks several albums (the InkWell's own long press is not used).
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        gestures: {
+          if (onLongPress != null)
+            LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(duration: const Duration(milliseconds: 220)),
+              (r) => r.onLongPress = onLongPress,
+            ),
+        },
+        child: InkWell(
         onTap: onTap,
-        onLongPress: onLongPress,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1064,6 +1073,7 @@ class _AlbumTile extends StatelessWidget {
             ],
           ],
         ),
+      ),
       ),
     );
   }

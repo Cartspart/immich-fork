@@ -811,3 +811,6 @@ the memory before/after (`sorter-before-video`, `sorter-video-freed`), so the ne
 - **"Tap to pick several albums"** (sorter start screen, pref `tapToMulti`): a plain tap ticks albums, nothing moves on, and Skip
   becomes **Next**, which files the ticked albums (or just moves on if none). Long press still works. Code: `SorterSession.tapToMulti`, `next()`.
 
+
+- **Album sorter faster multi-pick hold:** album tiles use a `LongPressGestureRecognizer` of 220 ms (default is 500 ms) instead of the
+  InkWell long press (`_AlbumTile` in album_sorter_page.dart).
