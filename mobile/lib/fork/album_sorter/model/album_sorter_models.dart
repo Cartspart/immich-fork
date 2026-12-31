@@ -34,7 +34,6 @@ class AlbumSorterConfig {
     required this.ascending,
     this.startAssetId,
     this.onlyUnsorted = false,
-    this.tapToMulti = false,
   });
 }
 
@@ -78,7 +77,7 @@ class AlbumSorterPrefs {
   /// The start screen's "Only unsorted photos" switch (see [AlbumSorterConfig.onlyUnsorted]).
   final bool onlyUnsorted;
 
-  /// Tap albums to tick several; Next files them (see [SorterSession.tapToMulti]).
+  /// Tap albums to tick several; Next files them (see `SorterSession.tapToMulti`).
   final bool tapToMulti;
 
   const AlbumSorterPrefs({
@@ -88,6 +87,7 @@ class AlbumSorterPrefs {
     this.gridColumns = 3,
     this.resume = const {},
     this.onlyUnsorted = false,
+    this.tapToMulti = false,
   });
 
   AlbumSorterPrefs copyWith({
