@@ -257,14 +257,22 @@ jobs:
 
       - name: Publish release
         env:
-          # Optional personal access token (secret RELEASE_TOKEN, Contents: read+write on this repo). Used when the
-          # built-in token is refused (HTTP 403) for creating releases.
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          # Optional personal access token (secret RELEASE_TOKEN, Contents: read+write on this repo), tried first. If it is
+          # missing, expired or revoked (HTTP 401) the built-in token is used instead, so an old secret cannot stop releases.
+          RELEASE_PAT: ${{ secrets.RELEASE_TOKEN }}
+          BUILTIN_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           cp app-release.apk immich-fork-arm64.apk
-          gh release create "v${VERSION}" immich-fork-arm64.apk \
-            --repo "${GITHUB_REPOSITORY}" \
-            --prerelease --target "${GITHUB_SHA}" \
-            --title "Fork build ${VERSION}" \
-            --notes "Commit ${GITHUB_SHA} on ${GITHUB_REF_NAME}"
+          for token in "${RELEASE_PAT}" "${BUILTIN_TOKEN}"; do
+            [ -z "${token}" ] && continue
+            if GH_TOKEN="${token}" gh release create "v${VERSION}" immich-fork-arm64.apk \
+              --repo "${GITHUB_REPOSITORY}" \
+              --prerelease --target "${GITHUB_SHA}" \
+              --title "Fork build ${VERSION}" \
+              --notes "Commit ${GITHUB_SHA} on ${GITHUB_REF_NAME}"; then
+              exit 0
+            fi
+            echo "::warning::Publishing with one token failed, trying the next"
+          done
+          exit 1
