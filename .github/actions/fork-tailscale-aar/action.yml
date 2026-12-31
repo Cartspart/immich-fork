@@ -43,6 +43,16 @@ runs:
         if [ -z "$ndk" ]; then
           ndk="$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n1)"
         fi
+        if [ -z "$ndk" ]; then
+          # Nothing cached or preinstalled (fresh runner image): fetch one.
+          sdk="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          sm="$(ls "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n1)"
+          [ -n "$sm" ] || sm="$(command -v sdkmanager || true)"
+          [ -n "$sm" ] || { echo "::error::No Android NDK and no sdkmanager to install one"; exit 1; }
+          yes | "$sm" --sdk_root="$sdk" --licenses >/dev/null 2>&1 || true
+          "$sm" --sdk_root="$sdk" "ndk;28.2.13676358"
+          ndk="$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -n1)"
+        fi
         [ -n "$ndk" ] || { echo "::error::No Android NDK found for gomobile"; exit 1; }
         export ANDROID_NDK_HOME="$ndk"
         echo "Using NDK: $ndk"
