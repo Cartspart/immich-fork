@@ -814,3 +814,6 @@ the memory before/after (`sorter-before-video`, `sorter-video-freed`), so the ne
 
 - **Album sorter faster multi-pick hold:** album tiles use a `LongPressGestureRecognizer` of 220 ms (default is 500 ms) instead of the
   InkWell long press (`_AlbumTile` in album_sorter_page.dart).
+
+- **Album sorter retries failed changes:** `SorterSession._send` retries a refused/timed-out change twice (after 0.6 s and 2 s,
+  `retryDelays`) before reverting it and showing "Couldn't ...". Each retry is logged in the diagnostics log (error type only).

@@ -9,8 +9,9 @@ class FakeOps implements AlbumSorterOps {
   List<String>? savedOrder;
   int created = 0;
   bool failingFavorites = false;
+  bool failOnce;
 
-  FakeOps({Map<String, Set<String>>? membership, this.failingAlbums = const {}}) : membership = membership ?? {};
+  FakeOps({Map<String, Set<String>>? membership, this.failingAlbums = const {}, this.failOnce = false}) : membership = membership ?? {};
 
   @override
   Future<List<String>> orderedAssetIds(AlbumSorterConfig config) async => const [];
@@ -25,6 +26,10 @@ class FakeOps implements AlbumSorterOps {
   Future<void> addToAlbum(String albumId, String assetId) async {
     if (failingAlbums.contains(albumId)) {
       throw Exception('refused');
+    }
+    if (failOnce) {
+      failOnce = false;
+      throw Exception('timeout');
     }
     calls.add('add $albumId $assetId');
   }
@@ -74,6 +79,7 @@ void main() {
       albums: [cats, dogs, art],
       startIndex: start,
       trashEnabled: trash,
+      retryDelays: const [],
       onError: errors.add,
     );
     await s.start();
@@ -352,5 +358,15 @@ void main() {
     expect(s.membershipOf('p1'), {'cats', 'art'});
     s.next();
     expect(s.isDone, isTrue);
+  });
+
+  test('a change that fails once is retried and not reported', () async {
+    ops = FakeOps(failOnce: true);
+    final s = SorterSession(ops: ops, ids: const ['p1', 'p2'], albums: [cats], retryDelays: const [Duration.zero], onError: errors.add);
+    await s.start();
+    await s.tapAlbum('cats');
+    await settle();
+    expect(errors, isEmpty);
+    expect(s.membershipOf('p1'), {'cats'});
   });
 }

@@ -61,6 +61,10 @@ class SorterSession extends ChangeNotifier {
 
   /// Setting: a plain tap ticks albums (several at once) and nothing moves on until Next is pressed.
   final bool tapToMulti;
+
+  /// Pauses before each retry of a change the server refused or did not answer (a flaky connection usually works the
+  /// second time); the change is only reverted and reported once all retries failed.
+  final List<Duration> retryDelays;
   final void Function(String message)? onError;
 
   /// Called with the id of a photo once the user has dealt with it (filed, trashed or skipped, not just swiped past).
@@ -73,6 +77,7 @@ class SorterSession extends ChangeNotifier {
     int startIndex = 0,
     this.trashEnabled = true,
     this.tapToMulti = false,
+    this.retryDelays = const [Duration(milliseconds: 600), Duration(milliseconds: 2000)],
     this.onError,
     this.onProgress,
   }) : _albums = List.of(albums),
@@ -474,7 +479,18 @@ class SorterSession extends ChangeNotifier {
   void _send(Future<void> Function() job, {required void Function() revert, required String failure}) {
     _queue = _queue.then((_) async {
       try {
-        await job();
+        for (var attempt = 0;; attempt++) {
+          try {
+            await job();
+            break;
+          } catch (error) {
+            if (attempt >= retryDelays.length) {
+              rethrow;
+            }
+            ForkDiagnostics.event('sorter', 'change failed (${error.runtimeType}), retry ${attempt + 1}');
+            await Future<void>.delayed(retryDelays[attempt]);
+          }
+        }
       } catch (error) {
         ForkDiagnostics.event('sorter', 'server refused a change (${error.runtimeType})');
         revert();
